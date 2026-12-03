@@ -29,3 +29,13 @@ Every push to `main` or an `app/*` branch builds a debug-signed APK in GitHub Ac
 - Content is always free. No paywalls, premium lessons or ads.
 - Guest mode keeps all progress on the device; an account is never required for content.
 - Each lesson pack's licence follows its sources (Pāli packs are CC BY-NC-SA 4.0 via DPD).
+
+## Learning path and reviews
+
+- Lessons form a path: each opens once the one before it is passed at 80% in a session.
+- Every answer updates a spaced-repetition record for that exercise, kept on the device
+  (SM-2 style: correct pushes the next review to 1 day, 3 days, then interval × ease;
+  a miss brings it back in 10 minutes). Lesson sessions mix in up to four due reviews
+  from earlier lessons; the Review button runs due exercises only. A missed exercise
+  also comes back once at the end of the session.
+- Curricula are cached on the device after the first load, so opened courses work offline.

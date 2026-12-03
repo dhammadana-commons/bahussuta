@@ -9,17 +9,70 @@ const SESSION_LENGTH = 12;
 const LANG_NAMES = { en: "English" };
 
 // ------------------------------------------------------------------ data
-async function api(path) {
-  if (!CFG.url || !CFG.key) throw new Error("This build has no Colophon connection configured.");
-  const r = await fetch(`${CFG.url}/rest/v1/${path}`, { headers: { apikey: CFG.key } });
-  if (!r.ok) throw new Error(`Colophon answered ${r.status}`);
-  return r.json();
-}
-
 const store = {
   get(k, d) { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } },
-  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* private mode */ } },
+  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch { return false; } },
 };
+
+// Network first (with a timeout), falling back to the last copy saved on the device, so
+// lessons already opened once work offline. Every successful answer refreshes the copy.
+let offline = false;
+async function api(path) {
+  if (!CFG.url || !CFG.key) throw new Error("This build has no Colophon connection configured.");
+  const key = "cache:" + path;
+  try {
+    const ctl = new AbortController();
+    const t = setTimeout(() => ctl.abort(), 8000);
+    const r = await fetch(`${CFG.url}/rest/v1/${path}`, { headers: { apikey: CFG.key }, signal: ctl.signal });
+    clearTimeout(t);
+    if (!r.ok) throw new Error(`Colophon answered ${r.status}`);
+    const data = await r.json();
+    store.set(key, data);
+    offline = false;
+    return data;
+  } catch (e) {
+    const cached = store.get(key, null);
+    if (cached) { offline = true; return cached; }
+    throw e;
+  }
+}
+
+// ------------------------------------------------------------------ spaced repetition
+// One record per item, kept on the device: SM-2 style ease and interval. A correct answer
+// pushes the next review out (1 day, 3 days, then interval × ease); a wrong one brings the
+// item back in 10 minutes and lowers its ease.
+const DAY = 864e5;
+const srsKey = (cur) => `srs:${cur}`;
+function srsLoad(cur) { return store.get(srsKey(cur), {}); }
+function srsRecord(cur, item, lesson, correct) {
+  const all = srsLoad(cur);
+  const r = all[item.id] || { ease: 2.5, interval: 0, reps: 0, lapses: 0, lesson };
+  const now = Date.now();
+  if (correct) {
+    r.reps += 1;
+    r.interval = r.reps === 1 ? 1 : r.reps === 2 ? 3 : Math.round(r.interval * r.ease);
+    r.ease = Math.min(2.8, r.ease + 0.05);
+    r.due = now + r.interval * DAY;
+  } else {
+    r.reps = 0;
+    r.lapses += 1;
+    r.interval = 0;
+    r.ease = Math.max(1.3, r.ease - 0.2);
+    r.due = now + 10 * 60e3;
+  }
+  r.seen = now;
+  r.lesson = lesson;
+  all[item.id] = r;
+  store.set(srsKey(cur), all);
+}
+function dueIds(cur, beforeLesson = Infinity) {
+  const now = Date.now();
+  return Object.entries(srsLoad(cur)).filter(([, r]) => r.due <= now && r.lesson < beforeLesson).sort((a, b) => a[1].due - b[1].due).map(([id]) => id);
+}
+
+// A lesson counts as passed (and unlocks the next) at 80% in one session.
+const PASS = 80;
+function bestScores() { return store.get("done", {}); }
 
 // ------------------------------------------------------------------ grading
 async function grade(item, response, rules) {
@@ -68,7 +121,7 @@ function h(tag, attrs = {}, ...kids) {
   for (const k of kids.flat()) if (k != null) el.append(k.nodeType ? k : document.createTextNode(k));
   return el;
 }
-function screen(...kids) { app.replaceChildren(...kids); window.scrollTo(0, 0); }
+function screen(...kids) { app.replaceChildren(...kids.flat().filter((k) => k != null)); window.scrollTo(0, 0); }
 function topBar(back, label) {
   return h("div", { class: "top" },
     back ? h("button", { class: "back", onclick: back }, "‹ Back") : null,
@@ -78,6 +131,16 @@ function loading() { screen(h("p", { class: "loading" }, "Loading…")); }
 function failed(e, retry) {
   screen(topBar(null), h("h1", {}, "Can't reach Colophon"), h("p", { class: "error" }, String(e.message || e)),
     h("button", { class: "primary", onclick: retry }, "Try again"));
+}
+// Icons are text (an emoji or a letter) or an SVG drawing from Colophon. SVG goes through
+// an <img> so it can never run script; currentColor becomes the theme's accent.
+function icon(v, fallback) {
+  if (typeof v === "string" && v.trim().startsWith("<svg")) {
+    const accent = getComputedStyle(document.documentElement).getPropertyValue("--accent").trim() || "#b9862f";
+    const svg = v.replace(/currentColor/g, accent);
+    return h("img", { src: "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg), alt: "", width: 40, height: 40 });
+  }
+  return v || fallback;
 }
 function shuffle(a) {
   for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; }
@@ -91,7 +154,7 @@ async function showLanguages() {
   let langs;
   try { langs = await api("languages?select=id,name,native_name,icon,input,texts(id)&order=sort"); }
   catch (e) { return failed(e, showLanguages); }
-  const planned = [["Latin", "L"], ["Ancient Greek", "Α"], ["Sanskrit", "स"], ["Ancient Egyptian", "𓂀"], ["Sumerian", "𒀭"]]
+  const planned = [["Sanskrit", "स"], ["Ancient Egyptian", "𓂀"], ["Sumerian", "𒀭"]]
     .filter(([n]) => !langs.some((l) => l.name === n));
   screen(
     topBar(null),
@@ -99,7 +162,7 @@ async function showLanguages() {
     h("p", { class: "lead" }, "Pick a language, then the text you want to read."),
     h("div", { class: "cards" },
       langs.map((l) => h("button", { class: "card", onclick: () => showTexts(l) },
-        h("span", { class: "icon", "aria-hidden": "true" }, l.icon || l.name[0]),
+        h("span", { class: "icon", "aria-hidden": "true" }, icon(l.icon, l.name[0])),
         h("span", {}, h("div", { class: "t" }, l.name), h("div", { class: "s" }, `${l.texts.length} text${l.texts.length === 1 ? "" : "s"}`)))),
       planned.map(([n, i]) => h("div", { class: "card soon" },
         h("span", { class: "icon", "aria-hidden": "true" }, i),
@@ -118,7 +181,7 @@ async function showTexts(lang) {
     h("p", { class: "lead" }, "Lessons teach the words you'll meet most in this text, most frequent first."),
     h("div", { class: "cards" },
       texts.map((t) => h("button", { class: "card", onclick: () => showLessons(lang, t) },
-        h("span", { class: "icon", "aria-hidden": "true" }, t.icon || "📜"),
+        h("span", { class: "icon", "aria-hidden": "true" }, icon(t.icon, "📜")),
         h("span", {}, h("div", { class: "t" }, t.title), h("div", { class: "s" }, t.subtitle || ""))))),
   );
 }
@@ -127,46 +190,93 @@ async function showLessons(lang, text) {
   const cur = text.curricula[0];
   if (!cur) return screen(topBar(() => showTexts(lang)), h("h1", {}, text.title), h("p", {}, "No lessons yet."));
   loading();
-  let vocab;
-  try { vocab = await api(`vocabulary?curriculum_id=eq.${encodeURIComponent(cur.id)}&select=lesson,headword,gloss,pos&order=lesson,frequency.desc`); }
-  catch (e) { return failed(e, () => showLessons(lang, text)); }
-  const done = store.get("done", {});
+  let vocab, items;
+  try {
+    vocab = await api(`vocabulary?curriculum_id=eq.${encodeURIComponent(cur.id)}&select=lesson,headword,gloss,pos&order=lesson,frequency.desc`);
+    // The whole curriculum at once: one request, and every lesson is then cached offline.
+    items = await api(`items?curriculum_id=eq.${encodeURIComponent(cur.id)}&select=id,lesson,direction,prompt,answer,accepted_answers,tiles,slots,verification,status`);
+  } catch (e) { return failed(e, () => showLessons(lang, text)); }
+  const ctx = { lang, text, cur, items };
+  const best = bestScores();
   const lessons = [...cur.lessons].sort((a, b) => a.number - b.number);
+  const passed = (n) => (best[`${cur.id}/${n}`] || 0) >= PASS;
+  const unlocked = (k) => k === 0 || passed(lessons[k - 1].number);
+  const due = dueIds(cur.id).filter((id) => items.some((i) => i.id === id)).length;
+  const seen = Object.keys(srsLoad(cur.id)).length;
+  const sheet = h("div");
+
+  function openSheet(l, k) {
+    const words = vocab.filter((v) => v.lesson === l.number);
+    const score = best[`${cur.id}/${l.number}`];
+    sheet.replaceChildren(h("div", { class: "sheet" },
+      h("div", { class: "t" }, `Lesson ${l.number}`),
+      h("div", { class: "s" }, l.topic),
+      unlocked(k)
+        ? [h("div", { class: "words" }, words.map((w) => h("span", {}, h("b", {}, w.headword.replace(/ \d+$/, "")), ` ${w.gloss}`))),
+           h("button", { class: "primary", onclick: () => startLesson(ctx, l) }, score != null ? `Practise (best ${score}%)` : "Start")]
+        : h("p", { class: "s" }, `Locked. Score ${PASS}% in lesson ${lessons[k - 1].number} to open it.`)));
+    sheet.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  }
+
+  const offsets = [0, 52, 72, 52, 0, -52, -72, -52];
   screen(
-    topBar(() => showTexts(lang), text.title),
+    topBar(() => showTexts(lang), offline ? "Offline copy" : text.title),
     h("h1", {}, cur.title),
     h("p", { class: "lead" }, cur.credit || ""),
-    h("div", { class: "cards" },
-      lessons.map((l) => {
-        const best = done[`${cur.id}/${l.number}`];
-        const words = vocab.filter((v) => v.lesson === l.number);
-        return h("button", { class: "card", onclick: () => startLesson(lang, text, cur, l) },
-          h("span", { class: "icon" }, String(l.number)),
-          h("span", {},
-            h("div", { class: "t" }, `Lesson ${l.number}`),
-            h("div", { class: "s" }, l.topic),
-            h("div", { class: "words" }, words.map((w) => h("span", {}, h("b", {}, w.headword.replace(/ \d+$/, "")), ` ${w.gloss}`)))),
-          best != null ? h("span", { class: "done" }, `${best}%`) : null);
+    h("button", { class: "card review" + (due ? "" : " quiet"), disabled: !seen, onclick: () => startReview(ctx) },
+      h("span", { class: "icon" }, "↻"),
+      h("span", {}, h("div", { class: "t" }, "Review"),
+        h("div", { class: "s" }, !seen ? "Exercises you've answered come back here" : due ? `${due} exercise${due === 1 ? "" : "s"} due` : "Nothing due: practise your weakest"))),
+    h("div", { class: "path" },
+      lessons.map((l, k) => {
+        const state = passed(l.number) ? "done" : unlocked(k) ? "open" : "locked";
+        return h("button", {
+          class: `node ${state}`, style: `transform:translateX(${offsets[k % offsets.length]}px)`,
+          "aria-label": `Lesson ${l.number}, ${state === "locked" ? "locked" : state === "done" ? "passed" : "open"}`,
+          onclick: () => openSheet(l, k),
+        }, state === "locked" ? "🔒" : state === "done" ? "✓" : String(l.number));
       })),
+    sheet,
   );
+  const current = lessons.findIndex((l, k) => unlocked(k) && !passed(l.number));
+  if (current >= 0) openSheet(lessons[current], current);
 }
 
-async function startLesson(lang, text, cur, lesson) {
-  loading();
-  let items;
-  try {
-    items = await api(`items?curriculum_id=eq.${encodeURIComponent(cur.id)}&lesson=eq.${lesson.number}&select=id,direction,prompt,answer,accepted_answers,tiles,slots,verification,status`);
-  } catch (e) { return failed(e, () => startLesson(lang, text, cur, lesson)); }
-  // Alternate directions so a session mixes reading and writing.
-  const into = shuffle(items.filter((i) => i.direction.startsWith("en->")));
-  const from = shuffle(items.filter((i) => !i.direction.startsWith("en->")));
-  const queue = [];
-  while (queue.length < SESSION_LENGTH && (into.length || from.length)) {
-    if (from.length) queue.push(from.pop());
-    if (into.length && queue.length < SESSION_LENGTH) queue.push(into.pop());
+// A lesson session: due reviews from earlier lessons first (up to a third), then this
+// lesson's exercises, least-practised first, alternating directions.
+function startLesson(ctx, lesson) {
+  const srs = srsLoad(ctx.cur.id);
+  const byId = new Map(ctx.items.map((i) => [i.id, i]));
+  const reviews = dueIds(ctx.cur.id, lesson.number).map((id) => byId.get(id)).filter(Boolean).slice(0, Math.floor(SESSION_LENGTH / 3));
+  const own = ctx.items.filter((i) => i.lesson === lesson.number);
+  const rank = (i) => (srs[i.id] ? srs[i.id].reps * 10 + Math.random() : Math.random() - 10);
+  const into = own.filter((i) => i.direction.startsWith("en->")).sort((a, b) => rank(b) - rank(a));
+  const from = own.filter((i) => !i.direction.startsWith("en->")).sort((a, b) => rank(b) - rank(a));
+  const fresh = [];
+  while (fresh.length < SESSION_LENGTH - reviews.length && (into.length || from.length)) {
+    if (from.length) fresh.push(from.pop());
+    if (into.length && fresh.length < SESSION_LENGTH - reviews.length) fresh.push(into.pop());
   }
-  const state = { lang, text, cur, lesson, queue, i: 0, right: 0, mode: store.get("mode", "tiles") };
-  exercise(state);
+  // Spread reviews through the session rather than front-loading them.
+  const queue = [...fresh];
+  reviews.forEach((r, n) => queue.splice(Math.min(queue.length, 2 + n * 3), 0, r));
+  run(ctx, { lesson, queue, review: new Set(reviews.map((r) => r.id)) });
+}
+
+// Review: everything due, else the weakest exercises seen so far.
+function startReview(ctx) {
+  const srs = srsLoad(ctx.cur.id);
+  const byId = new Map(ctx.items.map((i) => [i.id, i]));
+  let ids = dueIds(ctx.cur.id);
+  if (!ids.length) ids = Object.entries(srs).sort((a, b) => a[1].ease - b[1].ease || a[1].due - b[1].due).map(([id]) => id);
+  const queue = ids.map((id) => byId.get(id)).filter(Boolean).slice(0, SESSION_LENGTH);
+  if (!queue.length) return;
+  run(ctx, { lesson: null, queue, review: new Set(queue.map((i) => i.id)) });
+}
+
+function run(ctx, session) {
+  const st = { ...ctx, ...session, i: 0, right: 0, answered: 0, retried: new Set(), mode: store.get("mode", "tiles") };
+  exercise(st);
 }
 
 function exercise(st) {
@@ -253,7 +363,11 @@ function exercise(st) {
     if (checked) return next();
     checked = true;
     const g = await grade(item, response(), rules);
-    if (g.correct) st.right++;
+    const first = !st.retried.has(item.id);
+    if (first) { st.answered++; if (g.correct) st.right++; }
+    srsRecord(st.cur.id, item, item.lesson, g.correct);
+    // A miss comes back once at the end of the session.
+    if (!g.correct && first) { st.retried.add(item.id); st.queue.push(item); }
     const notes = (g.words || []).filter((w) => !w.ok).map((w) =>
       h("li", {}, w.note === "missing" ? `Missing: ${w.expected} (${w.grammar})` : `${w.given} → ${w.expected}: ${w.note} (${w.grammar})`));
     if (g.extra && g.extra.length) notes.push(h("li", {}, `Not needed: ${g.extra.join(", ")}`));
@@ -274,6 +388,7 @@ function exercise(st) {
     h("div", { class: "top" }, h("button", { class: "back", onclick: () => showLessons(st.lang, st.text) }, "✕"), progress),
     h("div", { class: "kind" }, `Translate into ${langName(target, st.lang)}`),
     h("p", { class: "prompt", lang: intoTarget ? "en" : st.lang.id }, item.prompt),
+    st.review.has(item.id) && !st.retried.has(item.id) ? h("div", { class: "draft" }, "Review") : null,
     h("div", { class: "draft" }, flagged ? "Draft exercise, flagged for a scholar's check" : "Draft exercise, not yet reviewed"),
     area,
     h("div", { class: "spacer" }),
@@ -284,19 +399,23 @@ function exercise(st) {
 }
 
 function finish(st) {
-  const pct = Math.round((st.right / st.queue.length) * 100);
-  const done = store.get("done", {});
-  const k = `${st.cur.id}/${st.lesson.number}`;
-  done[k] = Math.max(done[k] || 0, pct);
-  store.set("done", done);
+  const pct = Math.round((st.right / Math.max(1, st.answered)) * 100);
+  let unlockedNext = false;
+  if (st.lesson) {
+    const done = bestScores();
+    const k = `${st.cur.id}/${st.lesson.number}`;
+    unlockedNext = (done[k] || 0) < PASS && pct >= PASS;
+    done[k] = Math.max(done[k] || 0, pct);
+    store.set("done", done);
+  }
   screen(
-    topBar(null, `Lesson ${st.lesson.number}`),
-    h("p", { class: "big" }, `${st.right} / ${st.queue.length}`),
-    h("p", { class: "lead" }, pct >= 80 ? "Well done." : "Keep going: the same words come back."),
+    topBar(null, st.lesson ? `Lesson ${st.lesson.number}` : "Review"),
+    h("p", { class: "big" }, `${st.right} / ${st.answered}`),
+    h("p", { class: "lead" }, unlockedNext ? "Passed: the next lesson is open." : pct >= PASS ? "Well done." : `Keep going: ${PASS}% opens the next lesson, and missed exercises come back in reviews.`),
     h("div", { class: "spacer" }),
-    h("button", { class: "primary", onclick: () => startLesson(st.lang, st.text, st.cur, st.lesson) }, "Practise again"),
+    h("button", { class: "primary", onclick: () => (st.lesson ? startLesson(st, st.lesson) : startReview(st)) }, "Practise again"),
     h("p", {}),
-    h("button", { class: "primary", style: "background:none;border:1px solid var(--line);color:var(--ink)", onclick: () => showLessons(st.lang, st.text) }, "Back to lessons"),
+    h("button", { class: "primary", style: "background:none;border:1px solid var(--line);color:var(--ink)", onclick: () => showLessons(st.lang, st.text) }, "Back to the path"),
   );
 }
 
