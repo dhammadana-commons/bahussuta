@@ -139,6 +139,47 @@ function toRoman(text, t) {
   return out;
 }
 
+// The reverse: romanised text written in the native script, from the same table. Used to
+// teach in the script (input.display_script) while items and grading stay romanised.
+function toNative(text, t) {
+  if (!t || !text) return text;
+  // Inverted table; where two letters romanise the same (। and ॥ both "."), the first wins.
+  const inv = (m) => { const o = {}; for (const [n, r] of Object.entries(m || {})) if (r && !(r in o)) o[r] = n; return o; };
+  const C = inv(t.consonants), V = inv(t.vowels), S = inv(t.signs), M = inv(t.marks);
+  const keys = [...new Set([...Object.keys(C), ...Object.keys(V), ...Object.keys(M)])].sort((a, b) => b.length - a.length);
+  const src = text.normalize("NFC").toLowerCase();
+  let out = "", afterC = false, start = true;
+  for (let i = 0; i < src.length;) {
+    const k = keys.find((x) => src.startsWith(x, i));
+    if (k && k in C) { if (afterC) out += t.virama; out += C[k]; afterC = true; start = false; }
+    else if (k && k in V) {
+      // A vowel after a consonant, or opening an ending (-āmi), is written as a vowel sign.
+      if (afterC || (start && out.endsWith("-"))) out += k === t.inherent ? "" : (S[k] || V[k]); else out += V[k];
+      afterC = false; start = false;
+    } else if (k && k in M) { if (afterC) out += t.virama; out += M[k]; afterC = false; start = false; }
+    else {
+      if (afterC) out += t.virama;
+      out += src[i]; afterC = false; start = /[\s\-(]/.test(src[i]);
+      i += 1; continue;
+    }
+    i += k.length;
+  }
+  if (afterC) out += t.virama;
+  return out;
+}
+// Target-language text as the learner should see it: in the script, with the romanisation
+// beneath as a helper, when the language pack asks for it; otherwise as is.
+let SCRIPT = null; // to_roman table of the current language, when it teaches in its script
+function useLanguage(lang) {
+  const i = (lang && lang.input) || {};
+  SCRIPT = i.display_script && i.script_keyboard ? i.script_keyboard.to_roman : null;
+}
+const native = (roman) => (SCRIPT ? toNative(roman, SCRIPT) : roman);
+function tgt(roman, cls = "tgt") {
+  if (!SCRIPT || !roman) return roman;
+  return h("span", { class: cls }, h("span", { class: "nat" }, toNative(roman, SCRIPT)), h("span", { class: "rom" }, roman));
+}
+
 function gradeJs(item, response, rules) {
   if (!item.direction.startsWith("en->")) {
     const r = normalise(response, rules);
@@ -208,11 +249,12 @@ const stripNumber = (w) => (w || "").replace(/ \d+$/, "");
 // and *italic*. Built as DOM nodes, never as HTML, so the text can't inject markup.
 function inline(text) {
   const out = [];
-  const re = /\*\*([^*]+)\*\*|\*([^*]+)\*/g;
+  const re = /\*\*([^*]+)\*\*|\*([^*]+)\*|\{([^}]+)\}/g;
   let last = 0, m;
   while ((m = re.exec(text))) {
     if (m.index > last) out.push(text.slice(last, m.index));
-    out.push(m[1] != null ? h("b", {}, m[1]) : h("i", {}, m[2]));
+    // {word}: target-language text, shown in the script when the language teaches in it.
+    out.push(m[1] != null ? h("b", {}, m[1]) : m[2] != null ? h("i", {}, m[2]) : (SCRIPT ? tgt(m[3], "tgt inline") : h("i", {}, m[3])));
     last = re.lastIndex;
   }
   if (last < text.length) out.push(text.slice(last));
@@ -344,6 +386,7 @@ async function showLessons(lang, text) {
   const lessons = [...cur.lessons].sort((a, b) => (a.sort ?? a.number) - (b.sort ?? b.number));
   const order = new Map(lessons.map((l, k) => [l.number, k]));
   const ctx = { lang, text, cur, items, lessons, order };
+  useLanguage(lang);
   const best = bestScores();
   const passed = (n) => (best[`${cur.id}/${n}`] || 0) >= PASS;
   const unlocked = (k) => k === 0 || passed(lessons[k - 1].number);
@@ -408,7 +451,7 @@ function teach(ctx, lesson) {
   const script = lesson.kind === "script";
   const cards = script
     ? (intro.letters || []).map((x) => ({ front: x.glyph, back: x.roman, note: x.sound }))
-    : (intro.words || []).map((w) => ({ front: stripNumber(w.headword), back: w.gloss || "", note: [w.pos, w.count ? `${Math.round(w.count)}× in the text` : ""].filter(Boolean).join(" · ") }));
+    : (intro.words || []).map((w) => ({ front: native(stripNumber(w.headword)), back: w.gloss || "", note: [SCRIPT ? stripNumber(w.headword) : "", w.pos, w.count ? `${Math.round(w.count)}× in the text` : ""].filter(Boolean).join(" · ") }));
   const steps = ["notes", cards.length ? "cards" : null, cards.length >= 3 ? "match" : null].filter(Boolean);
   let step = 0;
   onBack(() => { if (step > 0) { step--; draw(); return true; } return false; });
@@ -509,11 +552,11 @@ function teach(ctx, lesson) {
 
 function table(t) {
   return h("figure", { class: "paradigm" },
-    h("figcaption", {}, h("b", {}, cap(t.title)), t.headword ? [" · ", h("i", {}, stripNumber(t.headword)), t.gloss ? ` "${t.gloss}"` : ""] : null),
+    h("figcaption", {}, h("b", {}, cap(t.title)), t.headword ? [" · ", h("i", {}, tgt(stripNumber(t.headword))), t.gloss ? ` "${t.gloss}"` : ""] : null),
     h("div", { class: "tablewrap" }, h("table", {},
       h("thead", {}, h("tr", {}, h("th", {}), t.cols.map((c) => h("th", { scope: "col" }, label(c))))),
       h("tbody", {}, t.rows.map((r, i) => h("tr", {}, h("th", { scope: "row" }, label(r)),
-        t.cells[i].map((cell) => h("td", {}, cell || "–"))))))));
+        t.cells[i].map((cell) => h("td", {}, cell ? cell.split(" / ").flatMap((c, j) => (j ? [" / ", tgt(c)] : [tgt(c)])) : "–"))))))));
 }
 function letterGrid(letters, lang) {
   return h("div", { class: "letters" }, letters.map((x) => h("div", { class: "letter" },
@@ -610,16 +653,18 @@ function exercise(st) {
   const refresh = () => { if (!checked) check.disabled = !response().trim(); };
 
   function drawTiles() {
-    answerBox.replaceChildren(...answer.map((k, n) => h("button", { class: "tile", onclick: () => { if (checked) return; answer.splice(n, 1); drawTiles(); } }, item.tiles[k])));
+    const face = (t) => (script || !intoTarget ? t : tgt(t));
+    answerBox.replaceChildren(...answer.map((k, n) => h("button", { class: "tile", onclick: () => { if (checked) return; answer.splice(n, 1); drawTiles(); } }, face(item.tiles[k]))));
     bank.replaceChildren(...item.tiles.map((t, k) => h("button", {
       class: "tile" + (answer.includes(k) ? " used" : ""),
       onclick: () => { if (checked || answer.includes(k)) return; if (script) answer = []; answer.push(k); drawTiles(); },
-    }, t)));
+    }, face(t))));
     refresh();
   }
   function drawTyped() {
     answerBox.replaceChildren(h("div", { class: "typed" }, typed, h("span", { class: "caret" })),
-      mode === "script" && typed.trim() ? h("div", { class: "roman" }, toRoman(typed, kbd.to_roman)) : "");
+      mode === "script" && typed.trim() ? h("div", { class: "roman" }, toRoman(typed, kbd.to_roman))
+        : SCRIPT && typed.trim() ? h("div", { class: "roman" }, native(typed)) : "");
     refresh();
   }
   function key(s) { if (checked) return; typed += s; drawTyped(); }
@@ -680,13 +725,16 @@ function exercise(st) {
     srsRecord(st.cur.id, item, item.lesson, g.correct);
     // A miss comes back once at the end of the session.
     if (!g.correct && first) { st.retried.add(item.id); st.queue.push(item); }
+    // The grader compares folded forms (no diacritics); show the learner's own spelling.
+    const typed = response().split(/\s+/).filter(Boolean);
+    const said = (f) => typed.find((t) => normalise(t, rules) === f) || f;
     const notes = (g.words || []).filter((w) => !w.ok).map((w) =>
-      h("li", {}, w.note === "missing" ? `Missing: ${w.expected} (${w.grammar})` : `${w.given} → ${w.expected}: ${w.note} (${w.grammar})`));
-    if (g.extra && g.extra.length) notes.push(h("li", {}, `Not needed: ${g.extra.join(", ")}`));
+      h("li", {}, w.note === "missing" ? `Missing: ${native(w.expected)} (${w.grammar})` : `${native(said(w.given))} → ${native(w.expected)} (${w.note}, ${w.grammar})`));
+    if (g.extra && g.extra.length) notes.push(h("li", {}, `Not needed: ${g.extra.map((f) => native(said(f))).join(", ")}`));
     const sound = script && item.direction !== "sound->glyph" && item.verification && item.verification.note;
     fb.replaceChildren(h("div", { class: `feedback ${g.correct ? "good" : "bad"}` },
       h("div", { class: "h" }, g.correct ? "Correct" : "Not quite"),
-      g.correct ? null : h("div", { class: "a" }, g.answer),
+      g.correct ? null : h("div", { class: "a" }, intoTarget && !script ? tgt(g.answer) : g.answer),
       sound ? h("div", { class: "n" }, sound) : null,
       notes.length ? h("ul", {}, notes) : null));
     check.textContent = "Continue";
@@ -702,7 +750,7 @@ function exercise(st) {
   screen(
     h("div", { class: "top" }, h("button", { class: "back", onclick: back, "aria-label": "Leave" }, "✕"), progress),
     h("div", { class: "kind" }, script ? SCRIPT_ASK[item.direction] : `Translate into ${langName(target, st.lang)}`),
-    h("p", { class: "prompt" + (script && item.direction !== "sound->glyph" ? " glyph" : ""), lang: promptLang }, item.prompt),
+    h("p", { class: "prompt" + (script && item.direction !== "sound->glyph" ? " glyph" : ""), lang: promptLang }, !script && !intoTarget ? tgt(item.prompt) : item.prompt),
     st.review.has(item.id) && !st.retried.has(item.id) ? h("div", { class: "draft" }, "Review") : null,
     script ? null : h("div", { class: "draft" }, flagged ? "Draft exercise, flagged for a scholar's check" : "Draft exercise, not yet reviewed"),
     area,
