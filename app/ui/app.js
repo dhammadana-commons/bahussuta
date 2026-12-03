@@ -1,4 +1,4 @@
-// Stylus learner UI: language > target text > lesson > exercises.
+// Stylus learner UI: language > target text > path > lesson (notes, words, matching) > exercises.
 // Lesson data comes from Colophon (Supabase REST, public read). Answers are graded by the
 // Rust core through Tauri; in a plain browser (development) a small JS port stands in.
 "use strict";
@@ -6,7 +6,7 @@
 const CFG = window.STYLUS_CONFIG || {};
 const app = document.getElementById("app");
 const SESSION_LENGTH = 12;
-const LANG_NAMES = { en: "English" };
+const PAGE = 30;
 
 // ------------------------------------------------------------------ data
 const store = {
@@ -15,7 +15,7 @@ const store = {
 };
 
 // Network first (with a timeout), falling back to the last copy saved on the device, so
-// lessons already opened once work offline. Every successful answer refreshes the copy.
+// lessons already opened once work offline.
 let offline = false;
 async function api(path) {
   if (!CFG.url || !CFG.key) throw new Error("This build has no Colophon connection configured.");
@@ -36,6 +36,29 @@ async function api(path) {
     throw e;
   }
 }
+
+// ------------------------------------------------------------------ navigation
+// Every screen is a step in the browser history, so Android's back button walks back
+// through them (exercise > lesson > path > text > language) and only leaves the app from
+// the language list. A screen can claim the back press (a session asks before quitting;
+// the lesson notes step back a page) by setting onBack and returning true.
+const nav = { stack: [] };
+function home(render) { nav.stack = [{ render }]; history.replaceState({ d: 1 }, ""); render(); }
+function go(render) { nav.stack.push({ render }); history.pushState({ d: nav.stack.length }, ""); render(); }
+function swap(render) { nav.stack[nav.stack.length - 1] = { render }; render(); }
+function back() { history.back(); }
+function onBack(fn) { nav.stack[nav.stack.length - 1].onBack = fn; }
+window.addEventListener("popstate", (e) => {
+  const d = Math.max(1, (e.state && e.state.d) || 1);
+  const top = nav.stack[nav.stack.length - 1];
+  if (d < nav.stack.length && top && top.onBack && top.onBack()) {
+    history.pushState({ d: nav.stack.length }, "");
+    return;
+  }
+  document.querySelectorAll(".scrim, .alts").forEach((el) => el.remove());
+  nav.stack.length = Math.max(1, Math.min(d, nav.stack.length));
+  nav.stack[nav.stack.length - 1].render();
+});
 
 // ------------------------------------------------------------------ spaced repetition
 // One record per item, kept on the device: SM-2 style ease and interval. A correct answer
@@ -65,9 +88,12 @@ function srsRecord(cur, item, lesson, correct) {
   all[item.id] = r;
   store.set(srsKey(cur), all);
 }
-function dueIds(cur, beforeLesson = Infinity) {
+// Items due now, from lessons that come before position `before` on the path.
+function dueIds(cur, order, before = Infinity) {
   const now = Date.now();
-  return Object.entries(srsLoad(cur)).filter(([, r]) => r.due <= now && r.lesson < beforeLesson).sort((a, b) => a[1].due - b[1].due).map(([id]) => id);
+  return Object.entries(srsLoad(cur))
+    .filter(([, r]) => r.due <= now && (order.get(r.lesson) ?? -1) < before)
+    .sort((a, b) => a[1].due - b[1].due).map(([id]) => id);
 }
 
 // A lesson counts as passed (and unlocks the next) at 80% in one session.
@@ -122,14 +148,14 @@ function h(tag, attrs = {}, ...kids) {
   return el;
 }
 function screen(...kids) { app.replaceChildren(...kids.flat().filter((k) => k != null)); window.scrollTo(0, 0); }
-function topBar(back, label) {
+function topBar(canGoBack, label) {
   return h("div", { class: "top" },
-    back ? h("button", { class: "back", onclick: back }, "‹ Back") : null,
+    canGoBack ? h("button", { class: "back", onclick: back }, "‹ Back") : null,
     h("span", { class: "badge" }, label || "Preview"));
 }
 function loading() { screen(h("p", { class: "loading" }, "Loading…")); }
 function failed(e, retry) {
-  screen(topBar(null), h("h1", {}, "Can't reach Colophon"), h("p", { class: "error" }, String(e.message || e)),
+  screen(topBar(nav.stack.length > 1), h("h1", {}, "Can't reach Colophon"), h("p", { class: "error" }, String(e.message || e)),
     h("button", { class: "primary", onclick: retry }, "Try again"));
 }
 // Icons are text (an emoji or a letter) or an SVG drawing from Colophon. SVG goes through
@@ -147,115 +173,346 @@ function shuffle(a) {
   return a;
 }
 const langName = (code, lang) => (code === "en" ? "English" : lang.name);
+// Search ignores case and diacritics: "gita" finds "Gītā".
+const fold = (s) => (s || "").normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+const cap = (s) => (s ? s[0].toUpperCase() + s.slice(1) : "");
+const stripNumber = (w) => (w || "").replace(/ \d+$/, "");
 
-// ------------------------------------------------------------------ screens
+// Lesson notes are written in a small Markdown subset: paragraphs, "- " lists, **bold**
+// and *italic*. Built as DOM nodes, never as HTML, so the text can't inject markup.
+function inline(text) {
+  const out = [];
+  const re = /\*\*([^*]+)\*\*|\*([^*]+)\*/g;
+  let last = 0, m;
+  while ((m = re.exec(text))) {
+    if (m.index > last) out.push(text.slice(last, m.index));
+    out.push(m[1] != null ? h("b", {}, m[1]) : h("i", {}, m[2]));
+    last = re.lastIndex;
+  }
+  if (last < text.length) out.push(text.slice(last));
+  return out;
+}
+function prose(md) {
+  return h("div", { class: "prose" }, (md || "").trim().split(/\n\s*\n/).filter(Boolean).map((block) => {
+    const lines = block.split("\n");
+    if (lines.every((l) => /^\s*- /.test(l))) return h("ul", {}, lines.map((l) => h("li", {}, inline(l.replace(/^\s*- /, "")))));
+    return h("p", {}, inline(lines.join(" ")));
+  }));
+}
+
+const LABELS = {
+  nom: "Nominative", voc: "Vocative", acc: "Accusative", ins: "Instrumental", instr: "Instrumental",
+  dat: "Dative", abl: "Ablative", gen: "Genitive", loc: "Locative",
+  "1st": "1st person", "2nd": "2nd person", "3rd": "3rd person",
+  sg: "Singular", du: "Dual", pl: "Plural",
+  masc: "Masculine", fem: "Feminine", neut: "Neuter", common: "Common",
+  pres: "Present", impf: "Imperfect", fut: "Future", aor: "Aorist", perf: "Perfect", plup: "Pluperfect", futp: "Future perfect",
+  act: "Active", mid: "Middle", midpass: "Middle-passive", pass: "Passive", dep: "Deponent",
+  ind: "Indicative", subj: "Subjunctive", opt: "Optative", imp: "Imperative", inf: "Infinitive",
+};
+const label = (v) => LABELS[v] || v;
+
+// ------------------------------------------------------------------ language list
+let langQuery = ""; // kept while the app is open, so back from a text returns to the same search
+// The catalogue lives in Colophon, so new languages and texts appear without an app update.
+// It loads a page at a time; search covers language names and their texts' titles.
 async function showLanguages() {
+  const state = { langs: [], more: true, q: langQuery };
+  async function loadMore() {
+    const page = await api(`languages?select=id,name,native_name,icon,input,texts(id,title,subtitle)&order=sort,name&limit=${PAGE}&offset=${state.langs.length}`);
+    state.langs.push(...page);
+    state.more = page.length === PAGE;
+  }
   loading();
-  let langs;
-  try { langs = await api("languages?select=id,name,native_name,icon,input,texts(id)&order=sort"); }
-  catch (e) { return failed(e, showLanguages); }
-  const planned = [["Sanskrit", "स"], ["Ancient Egyptian", "𓂀"], ["Sumerian", "𒀭"]]
-    .filter(([n]) => !langs.some((l) => l.name === n));
+  try { await loadMore(); } catch (e) { return failed(e, showLanguages); }
+
+  const list = h("div", { class: "cards" });
+  const search = h("input", { class: "search", type: "search", placeholder: "Search languages and texts", value: state.q, "aria-label": "Search languages and texts" });
+  const moreBtn = h("button", { class: "more", onclick: async () => { moreBtn.disabled = true; try { await loadMore(); } catch {} draw(); } }, "Show more");
+
+  async function draw() {
+    const q = fold(state.q.trim());
+    // A search should see the whole catalogue, so fetch the remaining pages first.
+    while (q && state.more) { try { await loadMore(); } catch { break; } }
+    const hits = state.langs.map((l) => {
+      if (!q || fold(l.name).includes(q) || fold(l.native_name).includes(q)) return { l };
+      const t = l.texts.find((t) => fold(t.title).includes(q) || fold(t.subtitle).includes(q));
+      return t ? { l, text: t } : null;
+    }).filter(Boolean);
+    const soon = q ? [] : [["Ancient Egyptian", "𓂀"], ["Sumerian", "𒀭"]].filter(([n]) => !state.langs.some((l) => l.name === n));
+    list.replaceChildren(
+      ...hits.map(({ l, text }) => h("button", { class: "card", onclick: () => go(() => showTexts(l, text ? text.title : "")) },
+        h("span", { class: "icon", "aria-hidden": "true" }, icon(l.icon, l.name[0])),
+        h("span", {}, h("div", { class: "t" }, l.name),
+          h("div", { class: "s" }, text ? `Text: ${text.title}` : `${l.texts.length} text${l.texts.length === 1 ? "" : "s"}`)))),
+      ...soon.map(([n, i]) => h("div", { class: "card soon" },
+        h("span", { class: "icon", "aria-hidden": "true" }, i),
+        h("span", {}, h("div", { class: "t" }, n), h("div", { class: "s" }, "Coming soon")))),
+    );
+    if (!hits.length) list.append(h("p", { class: "lead" }, "Nothing matches that yet."));
+    moreBtn.disabled = false;
+    moreBtn.hidden = !state.more || !!q;
+  }
+  let timer;
+  search.addEventListener("input", () => { clearTimeout(timer); timer = setTimeout(() => { state.q = langQuery = search.value; draw(); }, 200); });
+
   screen(
-    topBar(null),
+    topBar(false, offline ? "Offline copy" : null),
     h("h1", {}, "What are you learning?"),
     h("p", { class: "lead" }, "Pick a language, then the text you want to read."),
-    h("div", { class: "cards" },
-      langs.map((l) => h("button", { class: "card", onclick: () => showTexts(l) },
-        h("span", { class: "icon", "aria-hidden": "true" }, icon(l.icon, l.name[0])),
-        h("span", {}, h("div", { class: "t" }, l.name), h("div", { class: "s" }, `${l.texts.length} text${l.texts.length === 1 ? "" : "s"}`)))),
-      planned.map(([n, i]) => h("div", { class: "card soon" },
-        h("span", { class: "icon", "aria-hidden": "true" }, i),
-        h("span", {}, h("div", { class: "t" }, n), h("div", { class: "s" }, "Coming soon"))))),
+    search, list, moreBtn,
   );
+  draw();
 }
 
-async function showTexts(lang) {
+// ------------------------------------------------------------------ text list
+async function showTexts(lang, query = "") {
+  const state = { texts: [], more: true, q: query };
+  async function loadMore() {
+    const page = await api(`texts?language_id=eq.${encodeURIComponent(lang.id)}&select=id,title,subtitle,icon,curricula(id)&order=title&limit=${PAGE}&offset=${state.texts.length}`);
+    state.texts.push(...page);
+    state.more = page.length === PAGE;
+  }
   loading();
-  let texts;
-  try { texts = await api(`texts?language_id=eq.${encodeURIComponent(lang.id)}&select=*,curricula(id,title,credit,lessons(number,topic))`); }
-  catch (e) { return failed(e, () => showTexts(lang)); }
+  try { await loadMore(); } catch (e) { return failed(e, () => showTexts(lang, query)); }
+
+  const list = h("div", { class: "cards" });
+  const moreBtn = h("button", { class: "more", onclick: async () => { moreBtn.disabled = true; try { await loadMore(); } catch {} draw(); } }, "Show more");
+  const search = h("input", { class: "search", type: "search", placeholder: `Search ${lang.name} texts`, value: state.q, "aria-label": "Search texts" });
+
+  async function draw() {
+    const q = fold(state.q.trim());
+    while (q && state.more) { try { await loadMore(); } catch { break; } }
+    const hits = state.texts.filter((t) => !q || fold(t.title).includes(q) || fold(t.subtitle).includes(q));
+    list.replaceChildren(...hits.map((t) => h("button", { class: "card", onclick: () => go(() => showLessons(lang, t)) },
+      h("span", { class: "icon", "aria-hidden": "true" }, icon(t.icon, "📜")),
+      h("span", {}, h("div", { class: "t" }, t.title), h("div", { class: "s" }, t.curricula.length ? t.subtitle || "" : "Lessons in preparation")))));
+    if (!hits.length) list.append(h("p", { class: "lead" }, "No text matches that."));
+    moreBtn.disabled = false;
+    moreBtn.hidden = !state.more || !!q;
+  }
+  let timer;
+  search.addEventListener("input", () => { clearTimeout(timer); timer = setTimeout(() => { state.q = search.value; draw(); }, 200); });
+
   screen(
-    topBar(showLanguages, lang.name),
+    topBar(true, lang.name),
     h("h1", {}, "Which text?"),
     h("p", { class: "lead" }, "Lessons teach the words you'll meet most in this text, most frequent first."),
-    h("div", { class: "cards" },
-      texts.map((t) => h("button", { class: "card", onclick: () => showLessons(lang, t) },
-        h("span", { class: "icon", "aria-hidden": "true" }, icon(t.icon, "📜")),
-        h("span", {}, h("div", { class: "t" }, t.title), h("div", { class: "s" }, t.subtitle || ""))))),
+    state.texts.length > 6 || query ? search : null,
+    list, moreBtn,
   );
+  draw();
 }
 
+// ------------------------------------------------------------------ learning path
 async function showLessons(lang, text) {
-  const cur = text.curricula[0];
-  if (!cur) return screen(topBar(() => showTexts(lang)), h("h1", {}, text.title), h("p", {}, "No lessons yet."));
   loading();
-  let vocab, items;
+  let cur, items;
   try {
-    vocab = await api(`vocabulary?curriculum_id=eq.${encodeURIComponent(cur.id)}&select=lesson,headword,gloss,pos&order=lesson,frequency.desc`);
+    const rows = await api(`curricula?text_id=eq.${encodeURIComponent(text.id)}&select=id,title,credit,order_source,lessons(number,topic,kind,sort,intro,intro_status)&limit=1`);
+    cur = rows[0];
+    if (!cur) return screen(topBar(true), h("h1", {}, text.title), h("p", { class: "lead" }, "No lessons yet."));
     // The whole curriculum at once: one request, and every lesson is then cached offline.
     items = await api(`items?curriculum_id=eq.${encodeURIComponent(cur.id)}&select=id,lesson,direction,prompt,answer,accepted_answers,tiles,slots,verification,status`);
   } catch (e) { return failed(e, () => showLessons(lang, text)); }
-  const ctx = { lang, text, cur, items };
+  const lessons = [...cur.lessons].sort((a, b) => (a.sort ?? a.number) - (b.sort ?? b.number));
+  const order = new Map(lessons.map((l, k) => [l.number, k]));
+  const ctx = { lang, text, cur, items, lessons, order };
   const best = bestScores();
-  const lessons = [...cur.lessons].sort((a, b) => a.number - b.number);
   const passed = (n) => (best[`${cur.id}/${n}`] || 0) >= PASS;
   const unlocked = (k) => k === 0 || passed(lessons[k - 1].number);
-  const due = dueIds(cur.id).filter((id) => items.some((i) => i.id === id)).length;
+  const due = dueIds(cur.id, order).filter((id) => items.some((i) => i.id === id)).length;
   const seen = Object.keys(srsLoad(cur.id)).length;
   const sheet = h("div");
 
   function openSheet(l, k) {
-    const words = vocab.filter((v) => v.lesson === l.number);
+    const intro = l.intro || {};
     const score = best[`${cur.id}/${l.number}`];
+    const script = l.kind === "script";
+    const words = script
+      ? (intro.letters || []).map((x) => h("span", {}, h("b", {}, x.glyph), ` ${x.roman}`))
+      : (intro.words || []).map((w) => h("span", {}, h("b", {}, stripNumber(w.headword)), ` ${w.gloss || ""}`));
     sheet.replaceChildren(h("div", { class: "sheet" },
-      h("div", { class: "t" }, `Lesson ${l.number}`),
-      h("div", { class: "s" }, l.topic),
+      h("div", { class: "t" }, script ? "Script" : `Lesson ${l.number}`),
+      h("div", { class: "s" }, cap(l.topic)),
       unlocked(k)
-        ? [h("div", { class: "words" }, words.map((w) => h("span", {}, h("b", {}, w.headword.replace(/ \d+$/, "")), ` ${w.gloss}`))),
-           h("button", { class: "primary", onclick: () => startLesson(ctx, l) }, score != null ? `Practise (best ${score}%)` : "Start")]
-        : h("p", { class: "s" }, `Locked. Score ${PASS}% in lesson ${lessons[k - 1].number} to open it.`)));
+        ? [h("div", { class: "words" }, words),
+           h("button", { class: "primary", onclick: () => go(() => teach(ctx, l)) }, score != null ? "Go through the lesson again" : "Start"),
+           score != null ? h("button", { class: "more", onclick: () => go(() => startLesson(ctx, l)) }, `Straight to practice (best ${score}%)`) : null]
+        : h("p", { class: "s" }, `Locked. Score ${PASS}% in the step before to open it.`)));
     sheet.scrollIntoView({ behavior: "smooth", block: "nearest" });
   }
 
+  const src = cur.order_source;
   const offsets = [0, 52, 72, 52, 0, -52, -72, -52];
   screen(
-    topBar(() => showTexts(lang), offline ? "Offline copy" : text.title),
+    topBar(true, offline ? "Offline copy" : text.title),
     h("h1", {}, cur.title),
     h("p", { class: "lead" }, cur.credit || ""),
-    h("button", { class: "card review" + (due ? "" : " quiet"), disabled: !seen, onclick: () => startReview(ctx) },
+    h("button", { class: "card review" + (due ? "" : " quiet"), disabled: !seen, onclick: () => go(() => startReview(ctx)) },
       h("span", { class: "icon" }, "↻"),
       h("span", {}, h("div", { class: "t" }, "Review"),
         h("div", { class: "s" }, !seen ? "Exercises you've answered come back here" : due ? `${due} exercise${due === 1 ? "" : "s"} due` : "Nothing due: practise your weakest"))),
     h("div", { class: "path" },
       lessons.map((l, k) => {
         const state = passed(l.number) ? "done" : unlocked(k) ? "open" : "locked";
+        const script = l.kind === "script";
         return h("button", {
-          class: `node ${state}`, style: `transform:translateX(${offsets[k % offsets.length]}px)`,
-          "aria-label": `Lesson ${l.number}, ${state === "locked" ? "locked" : state === "done" ? "passed" : "open"}`,
+          class: `node ${state}${script ? " script" : ""}`, style: `transform:translateX(${offsets[k % offsets.length]}px)`,
+          "aria-label": `${script ? "Script lesson" : `Lesson ${l.number}`}, ${state === "locked" ? "locked" : state === "done" ? "passed" : "open"}`,
           onclick: () => openSheet(l, k),
-        }, state === "locked" ? "🔒" : state === "done" ? "✓" : String(l.number));
+        }, state === "locked" ? "🔒" : state === "done" ? "✓" : script ? scriptMark(l) : String(l.number));
       })),
     sheet,
+    src ? h("p", { class: "credit" },
+      `Lesson order follows ${src.title}${src.author ? ` by ${src.author}` : ""}${src.edition ? ` (${src.edition})` : ""}. `,
+      src.note ? `${src.note} ` : "", "Explanations, word lists and exercises are Colophon's own.") : null,
   );
   const current = lessons.findIndex((l, k) => unlocked(k) && !passed(l.number));
   if (current >= 0) openSheet(lessons[current], current);
 }
+// Script nodes show the first letter they teach.
+function scriptMark(l) { const x = ((l.intro || {}).letters || [])[0]; return x ? x.glyph : "A"; }
 
+// ------------------------------------------------------------------ teaching
+// Before the exercises: the lesson's notes and tables, then its new words (or letters) as
+// flashcards, then a matching round. Each step can be skipped; back steps to the previous one.
+function teach(ctx, lesson) {
+  const intro = lesson.intro || {};
+  const script = lesson.kind === "script";
+  const cards = script
+    ? (intro.letters || []).map((x) => ({ front: x.glyph, back: x.roman, note: x.sound }))
+    : (intro.words || []).map((w) => ({ front: stripNumber(w.headword), back: w.gloss || "", note: [w.pos, w.count ? `${Math.round(w.count)}× in the text` : ""].filter(Boolean).join(" · ") }));
+  const steps = ["notes", cards.length ? "cards" : null, cards.length >= 3 ? "match" : null].filter(Boolean);
+  let step = 0;
+  onBack(() => { if (step > 0) { step--; draw(); return true; } return false; });
+  const begin = () => swap(() => startLesson(ctx, lesson));
+  const nextLabel = () => (step < steps.length - 1 ? (steps[step + 1] === "cards" ? (script ? "Meet the letters" : "Meet the words") : "Match them") : "Start the exercises");
+  function nextStep() { if (step < steps.length - 1) { step++; draw(); } else begin(); }
+
+  function header() {
+    return [
+      h("div", { class: "top" }, h("button", { class: "back", onclick: back }, "‹ Back"),
+        h("div", { class: "steps", "aria-label": `Step ${step + 1} of ${steps.length}` }, steps.map((s, i) => h("span", { class: i <= step ? "on" : "" }))),
+        h("button", { class: "skip", onclick: begin }, "Skip")),
+      h("div", { class: "kind" }, script ? "Script" : `Lesson ${lesson.number}`),
+    ];
+  }
+
+  function draw() {
+    const s = steps[step];
+    if (s === "notes") {
+      screen(...header(),
+        h("h2", { class: "topic" }, cap(lesson.topic)),
+        prose(intro.explain || ""),
+        (intro.tables || []).map(table),
+        script ? letterGrid(intro.letters || [], ctx.lang.id) : null,
+        lesson.intro_status === "approved" ? null : h("p", { class: "draft" }, "Draft notes, awaiting a scholar's review."),
+        h("div", { class: "spacer" }),
+        h("button", { class: "primary", onclick: nextStep }, nextLabel()));
+    } else if (s === "cards") flashcards();
+    else matching();
+  }
+
+  function flashcards() {
+    let k = 0, open = false;
+    const card = h("button", { class: "flash", "aria-live": "polite" });
+    const pos = h("div", { class: "count" });
+    const prev = h("button", { class: "more" }, "‹ Previous");
+    const nxt = h("button", { class: "primary" });
+    function drawCard() {
+      const c = cards[k];
+      card.replaceChildren(
+        h("div", { class: "front", lang: ctx.lang.id }, c.front),
+        open ? h("div", { class: "backside" }, h("div", { class: "gloss" }, c.back), c.note ? h("div", { class: "note" }, c.note) : null)
+             : h("div", { class: "hint" }, "Tap to turn over"));
+      pos.textContent = `${k + 1} of ${cards.length}`;
+      prev.disabled = k === 0;
+      nxt.textContent = k < cards.length - 1 ? "Next" : nextLabel();
+    }
+    card.onclick = () => { open = !open; drawCard(); };
+    prev.onclick = () => { if (k > 0) { k--; open = false; drawCard(); } };
+    nxt.onclick = () => { if (k < cards.length - 1) { k++; open = false; drawCard(); } else nextStep(); };
+    screen(...header(), h("h2", {}, script ? "Meet the letters" : "Meet the words"),
+      h("p", { class: "lead" }, script ? "Each letter, its romanisation and how it sounds." : "This lesson's new words, the most frequent in the text first."),
+      card, pos, h("div", { class: "spacer" }), prev, nxt);
+    drawCard();
+  }
+
+  // Tap a word, then its meaning. Five pairs a round; a wrong pair shakes.
+  function matching() {
+    const rounds = [];
+    for (let i = 0; i < cards.length; i += 5) rounds.push(cards.slice(i, i + 5));
+    if (rounds.length > 1 && rounds[rounds.length - 1].length < 3) rounds[rounds.length - 2].push(...rounds.pop());
+    let r = 0;
+    const board = h("div", { class: "match" });
+    const status = h("p", { class: "lead" });
+    const cont = h("button", { class: "primary", disabled: true });
+    function drawRound() {
+      const pairs = rounds[r];
+      const left = shuffle(pairs.map((c, i) => ({ i, text: c.front, side: "l" })));
+      const right = shuffle(pairs.map((c, i) => ({ i, text: c.back, side: "r" })));
+      let pick = null, done = 0;
+      const btn = (x) => {
+        const b = h("button", { class: "tile", lang: x.side === "l" ? ctx.lang.id : "en" }, x.text);
+        b.onclick = () => {
+          if (b.classList.contains("matched")) return;
+          if (!pick || pick.x.side === x.side) { if (pick) pick.b.classList.remove("picked"); pick = { x, b }; b.classList.add("picked"); return; }
+          if (pick.x.i === x.i) {
+            pick.b.classList.replace("picked", "matched"); b.classList.add("matched");
+            if (++done === pairs.length) { cont.disabled = false; status.textContent = "All matched."; }
+          } else {
+            for (const el of [pick.b, b]) { el.classList.remove("picked"); el.classList.add("wrong"); setTimeout(() => el.classList.remove("wrong"), 450); }
+          }
+          pick = null;
+        };
+        return b;
+      };
+      board.replaceChildren(h("div", { class: "col" }, left.map(btn)), h("div", { class: "col" }, right.map(btn)));
+      status.textContent = script ? "Tap a letter, then its romanisation." : "Tap a word, then its meaning.";
+      cont.disabled = true;
+      cont.textContent = r < rounds.length - 1 ? "Next round" : nextLabel();
+    }
+    cont.onclick = () => { if (r < rounds.length - 1) { r++; drawRound(); } else nextStep(); };
+    screen(...header(), h("h2", {}, "Match them"), status, board, h("div", { class: "spacer" }), cont);
+    drawRound();
+  }
+
+  draw();
+}
+
+function table(t) {
+  return h("figure", { class: "paradigm" },
+    h("figcaption", {}, h("b", {}, cap(t.title)), t.headword ? [" · ", h("i", {}, stripNumber(t.headword)), t.gloss ? ` "${t.gloss}"` : ""] : null),
+    h("div", { class: "tablewrap" }, h("table", {},
+      h("thead", {}, h("tr", {}, h("th", {}), t.cols.map((c) => h("th", { scope: "col" }, label(c))))),
+      h("tbody", {}, t.rows.map((r, i) => h("tr", {}, h("th", { scope: "row" }, label(r)),
+        t.cells[i].map((cell) => h("td", {}, cell || "–"))))))));
+}
+function letterGrid(letters, lang) {
+  return h("div", { class: "letters" }, letters.map((x) => h("div", { class: "letter" },
+    h("div", { class: "glyph", lang }, x.glyph), h("div", { class: "roman" }, x.roman), h("div", { class: "sound" }, x.sound))));
+}
+
+// ------------------------------------------------------------------ sessions
 // A lesson session: due reviews from earlier lessons first (up to a third), then this
-// lesson's exercises, least-practised first, alternating directions.
+// lesson's exercises, least-practised first, alternating between two groups (into and out
+// of the language, or the two directions of a script drill).
 function startLesson(ctx, lesson) {
   const srs = srsLoad(ctx.cur.id);
   const byId = new Map(ctx.items.map((i) => [i.id, i]));
-  const reviews = dueIds(ctx.cur.id, lesson.number).map((id) => byId.get(id)).filter(Boolean).slice(0, Math.floor(SESSION_LENGTH / 3));
+  const reviews = dueIds(ctx.cur.id, ctx.order, ctx.order.get(lesson.number)).map((id) => byId.get(id)).filter(Boolean).slice(0, Math.floor(SESSION_LENGTH / 3));
   const own = ctx.items.filter((i) => i.lesson === lesson.number);
+  if (!own.length) return screen(topBar(true), h("h1", {}, "No exercises yet"), h("p", { class: "lead" }, "This lesson's exercises haven't been published."));
   const rank = (i) => (srs[i.id] ? srs[i.id].reps * 10 + Math.random() : Math.random() - 10);
-  const into = own.filter((i) => i.direction.startsWith("en->")).sort((a, b) => rank(b) - rank(a));
-  const from = own.filter((i) => !i.direction.startsWith("en->")).sort((a, b) => rank(b) - rank(a));
+  const firstDir = own[0].direction;
+  const inA = (i) => (lesson.kind === "script" ? i.direction === firstDir : i.direction.startsWith("en->"));
+  const a = own.filter(inA).sort((x, y) => rank(y) - rank(x));
+  const b = own.filter((i) => !inA(i)).sort((x, y) => rank(y) - rank(x));
   const fresh = [];
-  while (fresh.length < SESSION_LENGTH - reviews.length && (into.length || from.length)) {
-    if (from.length) fresh.push(from.pop());
-    if (into.length && fresh.length < SESSION_LENGTH - reviews.length) fresh.push(into.pop());
+  while (fresh.length < SESSION_LENGTH - reviews.length && (a.length || b.length)) {
+    if (b.length) fresh.push(b.pop());
+    if (a.length && fresh.length < SESSION_LENGTH - reviews.length) fresh.push(a.pop());
   }
   // Spread reviews through the session rather than front-loading them.
   const queue = [...fresh];
@@ -267,45 +524,67 @@ function startLesson(ctx, lesson) {
 function startReview(ctx) {
   const srs = srsLoad(ctx.cur.id);
   const byId = new Map(ctx.items.map((i) => [i.id, i]));
-  let ids = dueIds(ctx.cur.id);
+  let ids = dueIds(ctx.cur.id, ctx.order);
   if (!ids.length) ids = Object.entries(srs).sort((a, b) => a[1].ease - b[1].ease || a[1].due - b[1].due).map(([id]) => id);
   const queue = ids.map((id) => byId.get(id)).filter(Boolean).slice(0, SESSION_LENGTH);
-  if (!queue.length) return;
+  if (!queue.length) return screen(topBar(true), h("h1", {}, "Nothing to review"), h("p", { class: "lead" }, "Answer some exercises first."));
   run(ctx, { lesson: null, queue, review: new Set(queue.map((i) => i.id)) });
 }
 
 function run(ctx, session) {
   const st = { ...ctx, ...session, i: 0, right: 0, answered: 0, retried: new Set(), mode: store.get("mode", "tiles") };
+  // Back mid-session asks first, so a stray press doesn't throw the session away.
+  onBack(() => { if (st.answered > 0 && !st.confirming) { confirmLeave(st); return true; } return false; });
   exercise(st);
 }
 
+function confirmLeave(st) {
+  st.confirming = true;
+  const close = () => { st.confirming = false; dlg.remove(); };
+  const dlg = h("div", { class: "scrim", onclick: (e) => { if (e.target === dlg) close(); } },
+    h("div", { class: "dialog", role: "alertdialog", "aria-label": "Leave this lesson?" },
+      h("div", { class: "t" }, st.lesson ? "Leave this lesson?" : "Stop reviewing?"),
+      h("p", {}, "Your answers so far are kept for review, but this session's score won't count towards opening the next lesson."),
+      h("button", { class: "primary", onclick: close }, "Keep going"),
+      h("button", { class: "more", onclick: () => { close(); nav.stack[nav.stack.length - 1].onBack = null; back(); } }, "Leave")));
+  document.body.append(dlg);
+}
+
+const SCRIPT_ASK = {
+  "glyph->roman": "How is this letter romanised?",
+  "roman->glyph": "Which letter is romanised like this?",
+  "sound->glyph": "Which spelling makes this sound?",
+};
+
 function exercise(st) {
   const item = st.queue[st.i];
+  const script = !!SCRIPT_ASK[item.direction];
   const intoTarget = item.direction.startsWith("en->");
   const target = item.direction.split("->")[1];
   const rules = st.lang.input || {};
   const kbd = rules.keyboard;
+  const mode = script ? "tiles" : st.mode;
   let answer = []; // tile indices, in tiles mode
   let typed = "";
   let checked = false;
 
   const progress = h("div", { class: "progress" }, h("div", { style: `width:${(st.i / st.queue.length) * 100}%` }));
   const answerBox = h("div", { class: "answer" });
-  const bank = h("div", { class: "bank" });
+  const bank = h("div", { class: script ? "bank glyphs" : "bank" });
   const input = h("input", { class: "native", placeholder: "Type in English", autocomplete: "off", autocapitalize: "off", spellcheck: "false" });
   const pad = h("div", { class: "kb" });
   const area = h("div");
   const fb = h("div");
   const check = h("button", { class: "primary", disabled: true }, "Check");
 
-  const response = () => (st.mode === "tiles" ? answer.map((k) => item.tiles[k]).join(" ") : (intoTarget ? typed : input.value));
+  const response = () => (mode === "tiles" ? answer.map((k) => item.tiles[k]).join(" ") : (intoTarget ? typed : input.value));
   const refresh = () => { if (!checked) check.disabled = !response().trim(); };
 
   function drawTiles() {
     answerBox.replaceChildren(...answer.map((k, n) => h("button", { class: "tile", onclick: () => { if (checked) return; answer.splice(n, 1); drawTiles(); } }, item.tiles[k])));
     bank.replaceChildren(...item.tiles.map((t, k) => h("button", {
       class: "tile" + (answer.includes(k) ? " used" : ""),
-      onclick: () => { if (checked || answer.includes(k)) return; answer.push(k); drawTiles(); },
+      onclick: () => { if (checked || answer.includes(k)) return; if (script) answer = []; answer.push(k); drawTiles(); },
     }, t)));
     refresh();
   }
@@ -343,15 +622,16 @@ function exercise(st) {
     document.body.append(pop);
   }
   function drawArea() {
+    if (script) { area.replaceChildren(answerBox, bank); drawTiles(); return; }
     const canType = intoTarget ? !!kbd : true;
     const modes = h("div", { class: "mode", role: "group", "aria-label": "Answer with" },
       ["tiles", "keyboard"].map((m) => h("button", {
         "aria-pressed": String(st.mode === m), disabled: m === "keyboard" && !canType,
-        onclick: () => { st.mode = m; store.set("mode", m); drawArea(); },
+        onclick: () => { if (checked) return; st.mode = m; store.set("mode", m); exercise(st); },
       }, m === "tiles" ? "Word tiles" : intoTarget ? (kbd ? kbd.name : "Keyboard") : "Keyboard")));
-    if (st.mode === "tiles" && item.tiles.length) {
+    if (mode === "tiles" && item.tiles.length) {
       area.replaceChildren(modes, answerBox, bank); drawTiles();
-    } else if (intoTarget) {
+    } else if (intoTarget && kbd) {
       area.replaceChildren(modes, answerBox, pad); drawKeyboard(); drawTyped();
     } else {
       area.replaceChildren(modes, input); input.oninput = refresh; refresh();
@@ -371,9 +651,11 @@ function exercise(st) {
     const notes = (g.words || []).filter((w) => !w.ok).map((w) =>
       h("li", {}, w.note === "missing" ? `Missing: ${w.expected} (${w.grammar})` : `${w.given} → ${w.expected}: ${w.note} (${w.grammar})`));
     if (g.extra && g.extra.length) notes.push(h("li", {}, `Not needed: ${g.extra.join(", ")}`));
+    const sound = script && item.direction !== "sound->glyph" && item.verification && item.verification.note;
     fb.replaceChildren(h("div", { class: `feedback ${g.correct ? "good" : "bad"}` },
       h("div", { class: "h" }, g.correct ? "Correct" : "Not quite"),
       g.correct ? null : h("div", { class: "a" }, g.answer),
+      sound ? h("div", { class: "n" }, sound) : null,
       notes.length ? h("ul", {}, notes) : null));
     check.textContent = "Continue";
     check.disabled = false;
@@ -384,12 +666,13 @@ function exercise(st) {
   };
 
   const flagged = item.verification && item.verification.status === "flag";
+  const promptLang = intoTarget || item.direction === "sound->glyph" ? "en" : st.lang.id;
   screen(
-    h("div", { class: "top" }, h("button", { class: "back", onclick: () => showLessons(st.lang, st.text) }, "✕"), progress),
-    h("div", { class: "kind" }, `Translate into ${langName(target, st.lang)}`),
-    h("p", { class: "prompt", lang: intoTarget ? "en" : st.lang.id }, item.prompt),
+    h("div", { class: "top" }, h("button", { class: "back", onclick: back, "aria-label": "Leave" }, "✕"), progress),
+    h("div", { class: "kind" }, script ? SCRIPT_ASK[item.direction] : `Translate into ${langName(target, st.lang)}`),
+    h("p", { class: "prompt" + (script && item.direction !== "sound->glyph" ? " glyph" : ""), lang: promptLang }, item.prompt),
     st.review.has(item.id) && !st.retried.has(item.id) ? h("div", { class: "draft" }, "Review") : null,
-    h("div", { class: "draft" }, flagged ? "Draft exercise, flagged for a scholar's check" : "Draft exercise, not yet reviewed"),
+    script ? null : h("div", { class: "draft" }, flagged ? "Draft exercise, flagged for a scholar's check" : "Draft exercise, not yet reviewed"),
     area,
     h("div", { class: "spacer" }),
     fb,
@@ -408,15 +691,16 @@ function finish(st) {
     done[k] = Math.max(done[k] || 0, pct);
     store.set("done", done);
   }
-  screen(
-    topBar(null, st.lesson ? `Lesson ${st.lesson.number}` : "Review"),
+  // The result replaces the session, so back goes straight to the path.
+  swap(() => screen(
+    topBar(false, st.lesson ? (st.lesson.kind === "script" ? "Script" : `Lesson ${st.lesson.number}`) : "Review"),
     h("p", { class: "big" }, `${st.right} / ${st.answered}`),
     h("p", { class: "lead" }, unlockedNext ? "Passed: the next lesson is open." : pct >= PASS ? "Well done." : `Keep going: ${PASS}% opens the next lesson, and missed exercises come back in reviews.`),
     h("div", { class: "spacer" }),
-    h("button", { class: "primary", onclick: () => (st.lesson ? startLesson(st, st.lesson) : startReview(st)) }, "Practise again"),
+    h("button", { class: "primary", onclick: () => swap(() => (st.lesson ? startLesson(st, st.lesson) : startReview(st))) }, "Practise again"),
     h("p", {}),
-    h("button", { class: "primary", style: "background:none;border:1px solid var(--line);color:var(--ink)", onclick: () => showLessons(st.lang, st.text) }, "Back to the path"),
-  );
+    h("button", { class: "more", onclick: back }, "Back to the path"),
+  ));
 }
 
-showLanguages();
+home(showLanguages);

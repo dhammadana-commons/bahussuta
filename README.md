@@ -32,10 +32,24 @@ Every push to `main` or an `app/*` branch builds a debug-signed APK in GitHub Ac
 
 ## Learning path and reviews
 
-- Lessons form a path: each opens once the one before it is passed at 80% in a session.
+- Lessons form a path, in Colophon's `sort` order: each opens once the one before it is
+  passed at 80% in a session. Script lessons (letters to sounds, declared by the language
+  pack) sit on the same path, just before the grammar lesson they prepare for.
+- Every lesson teaches before it tests: the lesson's notes and paradigm tables, its new
+  words (or letters) as flashcards, then a matching round, then the exercises. Each step
+  can be skipped; "Straight to practice" appears once a lesson has been done.
+- The path ends with the course credit, including the grammar whose lesson order it follows.
 - Every answer updates a spaced-repetition record for that exercise, kept on the device
   (SM-2 style: correct pushes the next review to 1 day, 3 days, then interval × ease;
   a miss brings it back in 10 minutes). Lesson sessions mix in up to four due reviews
   from earlier lessons; the Review button runs due exercises only. A missed exercise
   also comes back once at the end of the session.
 - Curricula are cached on the device after the first load, so opened courses work offline.
+- The language and text lists come from Colophon a page at a time, with search across
+  language names and text titles (ignoring diacritics: "gita" finds the Gītā).
+
+## Navigation
+
+Every screen is a browser-history step, so Android's back button walks back through
+exercise, lesson, path, text and language, and only leaves the app from the language list.
+Within a lesson's notes it steps back a page; mid-session it asks before leaving.
