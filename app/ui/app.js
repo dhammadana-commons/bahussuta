@@ -113,6 +113,32 @@ function normalise(s, rules) {
   for (const [a, b] of Object.entries((rules && rules.fold) || {})) t = t.split(a).join(b);
   return t.replace(/[^\p{L}\p{N}\p{M}'\-\s]/gu, " ").split(/\s+/).filter(Boolean).join(" ");
 }
+// A native-script keyboard's text, romanised with the language pack's to_roman table so it
+// is graded like the roman keyboard. Brahmic scripts: a consonant carries the inherent
+// vowel unless a vowel sign or the virama follows it.
+function toRoman(text, t) {
+  if (!t) return text;
+  const C = t.consonants || {}, V = t.vowels || {}, S = t.signs || {}, M = t.marks || {};
+  const chars = [...text.normalize("NFC")];
+  let out = "";
+  for (let i = 0; i < chars.length; i++) {
+    const c = chars[i];
+    if (c in C) {
+      out += C[c];
+      let n = chars[i + 1];
+      if (n === "\u093C") n = chars[++i + 1]; // nukta
+      if (n === t.virama) i++;
+      else if (n in S) { out += S[n]; i++; }
+      else out += t.inherent || "";
+    } else if (c in V) out += V[c];
+    else if (c in S) out += S[c];
+    else if (c in M) out += M[c];
+    else if (c === t.virama) continue;
+    else out += c;
+  }
+  return out;
+}
+
 function gradeJs(item, response, rules) {
   if (!item.direction.startsWith("en->")) {
     const r = normalise(response, rules);
@@ -562,8 +588,10 @@ function exercise(st) {
   const intoTarget = item.direction.startsWith("en->");
   const target = item.direction.split("->")[1];
   const rules = st.lang.input || {};
-  const kbd = rules.keyboard;
-  const mode = script ? "tiles" : st.mode;
+  const nativeKbd = rules.script_keyboard;
+  // "script" mode types in the native script; fall back to the roman keyboard elsewhere.
+  const mode = script ? "tiles" : st.mode === "script" && !(nativeKbd && intoTarget) ? "keyboard" : st.mode;
+  const kbd = mode === "script" ? nativeKbd : rules.keyboard;
   let answer = []; // tile indices, in tiles mode
   let typed = "";
   let checked = false;
@@ -577,7 +605,8 @@ function exercise(st) {
   const fb = h("div");
   const check = h("button", { class: "primary", disabled: true }, "Check");
 
-  const response = () => (mode === "tiles" ? answer.map((k) => item.tiles[k]).join(" ") : (intoTarget ? typed : input.value));
+  const response = () => (mode === "tiles" ? answer.map((k) => item.tiles[k]).join(" ")
+    : !intoTarget ? input.value : mode === "script" ? toRoman(typed, kbd.to_roman) : typed);
   const refresh = () => { if (!checked) check.disabled = !response().trim(); };
 
   function drawTiles() {
@@ -589,7 +618,8 @@ function exercise(st) {
     refresh();
   }
   function drawTyped() {
-    answerBox.replaceChildren(h("div", { class: "typed" }, typed, h("span", { class: "caret" })));
+    answerBox.replaceChildren(h("div", { class: "typed" }, typed, h("span", { class: "caret" })),
+      mode === "script" && typed.trim() ? h("div", { class: "roman" }, toRoman(typed, kbd.to_roman)) : "");
     refresh();
   }
   function key(s) { if (checked) return; typed += s; drawTyped(); }
@@ -603,7 +633,8 @@ function exercise(st) {
         h("button", { class: "fn", onclick: () => { if (!checked) { typed = [...typed].slice(0, -1).join(""); drawTyped(); } } }, "⌫")));
   }
   function keyButton(k, alt) {
-    const b = h("button", { class: alt ? "has-alt" : "" }, k);
+    // A combining sign (a vowel sign, virama) is shown on a dotted circle.
+    const b = h("button", { class: alt ? "has-alt" : "" }, /^\p{M}/u.test(k) ? "\u25CC" + k : k);
     let timer = null, long = false;
     const start = () => { long = false; if (alt) timer = setTimeout(() => { long = true; popAlts(b, alt.split(" ")); }, 380); };
     const end = (e) => { clearTimeout(timer); if (!long) key(k); e.preventDefault(); };
@@ -616,19 +647,20 @@ function exercise(st) {
   function popAlts(anchor, list) {
     const r = anchor.getBoundingClientRect();
     const pop = h("div", { class: "alts", style: `left:${Math.max(8, r.left - 10)}px;top:${r.top - 62}px` },
-      list.map((a) => h("button", { onclick: () => { key(a); pop.remove(); } }, a)));
+      list.map((a) => h("button", { onclick: () => { key(a); pop.remove(); } }, /^\p{M}/u.test(a) ? "\u25CC" + a : a)));
     const away = (e) => { if (!pop.contains(e.target)) { pop.remove(); document.removeEventListener("pointerdown", away, true); } };
     document.addEventListener("pointerdown", away, true);
     document.body.append(pop);
   }
   function drawArea() {
     if (script) { area.replaceChildren(answerBox, bank); drawTiles(); return; }
-    const canType = intoTarget ? !!kbd : true;
+    const canType = intoTarget ? !!rules.keyboard : true;
+    const choices = ["tiles", "keyboard", ...(intoTarget && nativeKbd ? ["script"] : [])];
     const modes = h("div", { class: "mode", role: "group", "aria-label": "Answer with" },
-      ["tiles", "keyboard"].map((m) => h("button", {
-        "aria-pressed": String(st.mode === m), disabled: m === "keyboard" && !canType,
+      choices.map((m) => h("button", {
+        "aria-pressed": String(mode === m), disabled: m === "keyboard" && !canType,
         onclick: () => { if (checked) return; st.mode = m; store.set("mode", m); exercise(st); },
-      }, m === "tiles" ? "Word tiles" : intoTarget ? (kbd ? kbd.name : "Keyboard") : "Keyboard")));
+      }, m === "tiles" ? "Word tiles" : m === "script" ? nativeKbd.name : intoTarget && rules.keyboard ? rules.keyboard.name : "Keyboard")));
     if (mode === "tiles" && item.tiles.length) {
       area.replaceChildren(modes, answerBox, bank); drawTiles();
     } else if (intoTarget && kbd) {
