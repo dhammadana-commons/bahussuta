@@ -1,3 +1,12 @@
 [workspace]
 resolver = "2"
 members = ["core", "app/src-tauri"]
+
+# Preview APKs are debug builds (debug-signed, installable without a release key).
+# Without symbols and with optimised dependencies the app library drops from ~116 MB.
+[profile.dev]
+debug = 0
+strip = "symbols"
+
+[profile.dev.package."*"]
+opt-level = "s"
