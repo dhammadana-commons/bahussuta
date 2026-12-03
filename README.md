@@ -6,12 +6,11 @@ Pāli is the first example language, not the scope. Latin, Ancient Greek, Sanskr
 
 ## Status
 
-Private, pre-build. The current milestone (Pāli lessons 1–3) is built in [ingest](https://github.com/stylus-commons/ingest) and reviewed in a spreadsheet; the app comes after.
+Private, pre-build. The current milestone (Pāli lessons 1–3) is built by Colophon's ingestion engine and reviewed in a spreadsheet; the app comes after.
 
 ## How it fits together
 
-- **[ingest](https://github.com/stylus-commons/ingest):** build-time automation that turns source texts and dictionaries into verified lesson items.
-- **[colophon](https://github.com/stylus-commons/colophon):** the shared database plus academic sign-in; scholars review and correct items there.
+- **[colophon](https://github.com/stylus-commons/colophon):** the course design studio: the course database with academic sign-in, the ingestion engine that builds candidate lessons from source texts, and a small web/mobile UI where scholars review and correct them.
 - **stylus (this repo):** the learner app. It downloads approved lesson packs on request, works offline once cached, and grades answers locally against precomputed answer sets. It never calls an AI.
 
 ## Stack
