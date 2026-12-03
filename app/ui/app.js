@@ -589,6 +589,10 @@ async function showLessons(lang, text, curId = null) {
   // unit); they sit on the path as the unit's reading node, not as lessons of their own.
   const every = [...cur.lessons].sort((a, b) => (a.sort ?? a.number) - (b.sort ?? b.number));
   const lessons = every.filter((l) => l.kind !== "reading");
+  // Learners see grammar lessons numbered by their place on the path (scholars can reorder
+  // and add lessons in the studio, so the stored number is only an id).
+  let g = 0;
+  for (const l of lessons) if (l.kind !== "script") l.pos = ++g;
   const order = new Map(every.map((l, k) => [l.number, k]));
   const ctx = { lang, text, cur, items, lessons, order, reading };
   here.curriculum_id = cur.id;
@@ -638,7 +642,7 @@ async function showLessons(lang, text, curId = null) {
       : score == null ? "Not started"
       : score >= PASS ? `Passed, best score ${score}%` : `Best score ${score}%, ${PASS}% to pass`;
     showDock(node,
-      h("div", { class: "kicker" }, script ? "Script" : `Lesson ${l.number}`),
+      h("div", { class: "kicker" }, lessonName(l)),
       h("div", { class: "t" }, cap(l.topic)),
       h("div", { class: "facts" },
         h("span", {}, plural(list.length, script ? "letter" : "new word")),
@@ -727,9 +731,9 @@ async function showLessons(lang, text, curId = null) {
     const script = l.kind === "script";
     const b = h("button", {
       class: `node ${state}${script ? " script" : ""}`, style: shift,
-      "aria-label": `${script ? "Script lesson" : `Lesson ${l.number}`}, ${state === "locked" ? "locked" : state === "done" ? "passed" : "open"}`,
+      "aria-label": `${script ? "Script lesson" : lessonName(l)}, ${state === "locked" ? "locked" : state === "done" ? "passed" : "open"}`,
       onclick: () => openSheet(b, l, k),
-    }, state === "locked" ? "🔒" : state === "done" ? "✓" : script ? scriptMark(l) : String(l.number));
+    }, state === "locked" ? "🔒" : state === "done" ? "✓" : script ? scriptMark(l) : String(l.pos ?? l.number));
     n.state = state;
     return b;
   });
@@ -857,22 +861,60 @@ function readExtracts(ctx, phase, unit, title, after = null) {
 }
 
 // ------------------------------------------------------------------ teaching
-// Before the exercises: the lesson's notes and tables, then its new words (or letters) as
-// flashcards, then a matching round. Each step can be skipped; back steps to the previous one.
+function lessonName(l) { return l.kind === "script" ? "Script" : `Lesson ${l.pos ?? l.number}`; }
+
+// Before the exercises, the lesson's sections in the order Saṅgīti gives them: notes and
+// tables, then new words (or letters) as flashcards and a matching round. Each step can be
+// skipped; back steps to the previous one. Lessons without sections use the flat fields.
+function lessonSections(intro) {
+  if (Array.isArray(intro.sections)) return intro.sections;
+  const out = [];
+  if (intro.explain || (intro.tables || []).length) out.push({ type: "explain", explain: intro.explain, tables: intro.tables });
+  if ((intro.letters || []).length) out.push({ type: "letters", letters: intro.letters });
+  if ((intro.words || []).length) out.push({ type: "words", words: intro.words });
+  return out;
+}
+
+function teachSteps(intro, reading) {
+  const steps = [];
+  for (const s of lessonSections(intro)) {
+    if (s.type === "explain") steps.push({ kind: "notes", explain: s.explain || "", tables: s.tables || [], letters: [] });
+    else if (s.type === "letters" || s.type === "words") {
+      const letters = s.type === "letters";
+      const cards = letters
+        ? (s.letters || []).map((x) => ({ front: x.glyph, back: x.meaning || x.roman, note: x.meaning ? `${x.roman} · ${x.sound}` : x.sound }))
+        : (s.words || []).map((w) => ({ front: native(stripNumber(w.headword)), back: w.gloss || "", note: [SCRIPT ? stripNumber(w.headword) : typeof w.reading === "string" ? w.reading : NATIVE ? romanise(w.headword) : "", w.pos, w.count ? `${Math.round(w.count)}× in the text` : "", w.reading === true && !reading ? "for reading" : ""].filter(Boolean).join(" · ") }));
+      if (!cards.length) continue;
+      // Letters are shown as a grid on the notes before their cards.
+      if (letters) {
+        const prev = steps[steps.length - 1];
+        if (prev && prev.kind === "notes") prev.letters.push(...s.letters);
+        else steps.push({ kind: "notes", explain: "", tables: [], letters: [...s.letters] });
+      }
+      steps.push({ kind: "cards", cards, letters });
+      if (cards.length >= 3) steps.push({ kind: "match", cards, letters });
+    }
+  }
+  if (!steps.length || steps[0].kind !== "notes") steps.unshift({ kind: "notes", explain: "", tables: [], letters: [] });
+  return steps;
+}
+
 function teach(ctx, lesson, onDone) {
   at("lesson notes", { lesson: lesson.number, item_id: undefined, context: { topic: lesson.topic || "" } });
   IN_EXERCISE = false;
   const intro = lesson.intro || {};
-  const script = lesson.kind === "script";
   const reading = lesson.kind === "reading";
-  const cards = script
-    ? (intro.letters || []).map((x) => ({ front: x.glyph, back: x.meaning || x.roman, note: x.meaning ? `${x.roman} · ${x.sound}` : x.sound }))
-    : (intro.words || []).map((w) => ({ front: native(stripNumber(w.headword)), back: w.gloss || "", note: [SCRIPT ? stripNumber(w.headword) : typeof w.reading === "string" ? w.reading : NATIVE ? romanise(w.headword) : "", w.pos, w.count ? `${Math.round(w.count)}× in the text` : "", w.reading === true && !reading ? "for reading" : ""].filter(Boolean).join(" · ") }));
-  const steps = ["notes", cards.length ? "cards" : null, cards.length >= 3 ? "match" : null].filter(Boolean);
+  const steps = teachSteps(intro, reading);
   let step = 0;
+  // The flashcard and matching screens read these for the step on screen.
+  let cards = [], script = false;
   onBack(() => { if (step > 0) { step--; draw(); return true; } return false; });
   const begin = () => swap(onDone || (() => startLesson(ctx, lesson)));
-  const nextLabel = () => (step < steps.length - 1 ? (steps[step + 1] === "cards" ? (script ? "Meet the letters" : "Meet the words") : "Match them") : reading ? "Start reading" : "Start the exercises");
+  const nextLabel = () => {
+    const n = steps[step + 1];
+    if (!n) return reading ? "Start reading" : "Start the exercises";
+    return n.kind === "cards" ? (n.letters ? "Meet the letters" : "Meet the words") : n.kind === "match" ? "Match them" : "Continue";
+  };
   function nextStep() { if (step < steps.length - 1) { step++; draw(); } else begin(); }
 
   function header() {
@@ -880,22 +922,24 @@ function teach(ctx, lesson, onDone) {
       h("div", { class: "top" }, h("button", { class: "back", onclick: back }, "‹ Back"),
         h("div", { class: "steps", "aria-label": `Step ${step + 1} of ${steps.length}` }, steps.map((s, i) => h("span", { class: i <= step ? "on" : "" }))),
         h("button", { class: "skip", onclick: begin }, "Skip")),
-      h("div", { class: "kind" }, script ? "Script" : reading ? `Reading stage ${lesson.number}` : `Lesson ${lesson.number}`),
+      h("div", { class: "kind" }, lesson.kind === "script" ? "Script" : reading ? `Reading stage ${lesson.number}` : lessonName(lesson)),
     ];
   }
 
   function draw() {
     const s = steps[step];
-    if (s === "notes") {
+    cards = s.cards || [];
+    script = s.letters === true;
+    if (s.kind === "notes") {
       screen(...header(),
-        h("h2", { class: "topic" }, cap(lesson.topic)),
-        prose(intro.explain || ""),
-        (intro.tables || []).map(table),
-        script ? letterGrid(intro.letters || [], ctx.lang.id) : null,
-        lesson.intro_status === "approved" ? null : h("p", { class: "draft" }, "Draft notes, awaiting a scholar's review."),
+        step === 0 ? h("h2", { class: "topic" }, cap(lesson.topic)) : null,
+        prose(s.explain),
+        s.tables.map(table),
+        s.letters.length ? letterGrid(s.letters, ctx.lang.id) : null,
+        lesson.intro_status === "approved" || lesson.intro_status === "corrected" ? null : h("p", { class: "draft" }, "Draft notes, awaiting a scholar's review."),
         h("div", { class: "spacer" }),
         h("button", { class: "primary", onclick: nextStep }, nextLabel()));
-    } else if (s === "cards") flashcards();
+    } else if (s.kind === "cards") flashcards();
     else matching();
   }
 
@@ -1295,7 +1339,7 @@ function finish(st) {
   }
   // The result replaces the session, so back goes straight to the path.
   swap(() => screen(
-    topBar(false, st.lesson ? (st.lesson.kind === "script" ? "Script" : st.lesson.kind === "reading" ? `Reading unit ${st.lesson.number - UNIT}` : `Lesson ${st.lesson.number}`) : "Review"),
+    topBar(false, st.lesson ? (st.lesson.kind === "script" ? "Script" : st.lesson.kind === "reading" ? `Reading unit ${st.lesson.number - UNIT}` : lessonName(st.lesson)) : "Review"),
     h("p", { class: "big" }, `${st.right} / ${st.answered}`),
     h("p", { class: "lead" }, unlockedNext ? "Passed: the next lesson is open." : pct >= PASS ? "Well done." : `Keep going: ${PASS}% opens the next lesson, and missed exercises come back in reviews.`),
     h("div", { class: "spacer" }),
