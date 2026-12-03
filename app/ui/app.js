@@ -121,7 +121,7 @@ function h(tag, attrs = {}, ...kids) {
   for (const k of kids.flat()) if (k != null) el.append(k.nodeType ? k : document.createTextNode(k));
   return el;
 }
-function screen(...kids) { app.replaceChildren(...kids); window.scrollTo(0, 0); }
+function screen(...kids) { app.replaceChildren(...kids.flat().filter((k) => k != null)); window.scrollTo(0, 0); }
 function topBar(back, label) {
   return h("div", { class: "top" },
     back ? h("button", { class: "back", onclick: back }, "‹ Back") : null,
