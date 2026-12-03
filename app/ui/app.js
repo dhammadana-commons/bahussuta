@@ -381,7 +381,7 @@ async function showLessons(lang, text) {
     cur = rows[0];
     if (!cur) return screen(topBar(true), h("h1", {}, text.title), h("p", { class: "lead" }, "No lessons yet."));
     // The whole curriculum at once: one request, and every lesson is then cached offline.
-    items = await api(`items?curriculum_id=eq.${encodeURIComponent(cur.id)}&select=id,lesson,direction,prompt,answer,accepted_answers,tiles,slots,verification,status`);
+    items = await api(`items?curriculum_id=eq.${encodeURIComponent(cur.id)}&select=id,lesson,direction,template,prompt,answer,accepted_answers,tiles,slots,verification,status`);
   } catch (e) { return failed(e, () => showLessons(lang, text)); }
   const lessons = [...cur.lessons].sort((a, b) => (a.sort ?? a.number) - (b.sort ?? b.number));
   const order = new Map(lessons.map((l, k) => [l.number, k]));
@@ -625,6 +625,9 @@ const SCRIPT_ASK = {
   "sound->glyph": "Which spelling makes this sound?",
 };
 
+// Pure grammar drills (engine and studio items share these template names).
+const GRAMMAR_ASK = { "grammar:produce": "Write this form", "grammar:parse": "Identify this form" };
+
 function exercise(st) {
   const item = st.queue[st.i];
   const script = !!SCRIPT_ASK[item.direction];
@@ -633,7 +636,11 @@ function exercise(st) {
   const rules = st.lang.input || {};
   const nativeKbd = rules.script_keyboard;
   // "script" mode types in the native script; fall back to the roman keyboard elsewhere.
-  const mode = script ? "tiles" : st.mode === "script" && !(nativeKbd && intoTarget) ? "keyboard" : st.mode;
+  // A language taught in its own script types in that script unless the learner picks
+  // the romanised keyboard themselves.
+  const teachScript = !!(rules.display_script && nativeKbd && intoTarget);
+  const wanted = teachScript && st.mode === "keyboard" && !store.get("roman", false) ? "script" : st.mode;
+  const mode = script ? "tiles" : wanted === "script" && !(nativeKbd && intoTarget) ? "keyboard" : wanted;
   const kbd = mode === "script" ? nativeKbd : rules.keyboard;
   let answer = []; // tile indices, in tiles mode
   let typed = "";
@@ -700,11 +707,11 @@ function exercise(st) {
   function drawArea() {
     if (script) { area.replaceChildren(answerBox, bank); drawTiles(); return; }
     const canType = intoTarget ? !!rules.keyboard : true;
-    const choices = ["tiles", "keyboard", ...(intoTarget && nativeKbd ? ["script"] : [])];
+    const choices = teachScript ? ["tiles", "script", "keyboard"] : ["tiles", "keyboard", ...(intoTarget && nativeKbd ? ["script"] : [])];
     const modes = h("div", { class: "mode", role: "group", "aria-label": "Answer with" },
       choices.map((m) => h("button", {
         "aria-pressed": String(mode === m), disabled: m === "keyboard" && !canType,
-        onclick: () => { if (checked) return; st.mode = m; store.set("mode", m); exercise(st); },
+        onclick: () => { if (checked) return; st.mode = m; store.set("mode", m); if (teachScript && m !== "tiles") store.set("roman", m === "keyboard"); exercise(st); },
       }, m === "tiles" ? "Word tiles" : m === "script" ? nativeKbd.name : intoTarget && rules.keyboard ? rules.keyboard.name : "Keyboard")));
     if (mode === "tiles" && item.tiles.length) {
       area.replaceChildren(modes, answerBox, bank); drawTiles();
@@ -749,8 +756,8 @@ function exercise(st) {
   const promptLang = intoTarget || item.direction === "sound->glyph" ? "en" : st.lang.id;
   screen(
     h("div", { class: "top" }, h("button", { class: "back", onclick: back, "aria-label": "Leave" }, "✕"), progress),
-    h("div", { class: "kind" }, script ? SCRIPT_ASK[item.direction] : `Translate into ${langName(target, st.lang)}`),
-    h("p", { class: "prompt" + (script && item.direction !== "sound->glyph" ? " glyph" : ""), lang: promptLang }, !script && !intoTarget ? tgt(item.prompt) : item.prompt),
+    h("div", { class: "kind" }, script ? SCRIPT_ASK[item.direction] : GRAMMAR_ASK[item.template] || `Translate into ${langName(target, st.lang)}`),
+    h("p", { class: "prompt" + (script && item.direction !== "sound->glyph" ? " glyph" : ""), lang: promptLang }, !script && !intoTarget ? tgt(item.prompt) : inline(item.prompt)),
     st.review.has(item.id) && !st.retried.has(item.id) ? h("div", { class: "draft" }, "Review") : null,
     script ? null : h("div", { class: "draft" }, flagged ? "Draft exercise, flagged for a scholar's check" : "Draft exercise, not yet reviewed"),
     area,
