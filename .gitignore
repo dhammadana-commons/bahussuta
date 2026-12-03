@@ -5,3 +5,7 @@ target/
 .DS_Store
 .idea/
 .vscode/
+
+# App
+app/src-tauri/gen/
+node_modules/

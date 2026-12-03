@@ -17,6 +17,13 @@ Private, pre-build. The current milestone (Pāli lessons 1–3) is built by Colo
 
 Rust. Code is hosted on GitHub.
 
+- `core/` (`stylus-core`): answer checking. Normalises (NFC, case, punctuation, per-language folds) and grades a response against a Colophon item's precomputed answers. Into the target language, word order is free and each word is checked against its slot, so the app can say "right word, wrong form".
+- `app/`: the Tauri 2 app (Android first). `app/ui/` is the interface: language → target text → lessons → exercises, answered with word tiles or the language's in-app keyboard (declared by Colophon per language, so hieroglyphs or cuneiform never depend on the phone's keyboard). `app/src-tauri/` is the Rust shell exposing `grade`.
+
+## Preview builds
+
+Every push to `main` or an `app/*` branch builds a debug-signed APK in GitHub Actions and publishes it as a pre-release named `preview-<run>`. Open the release on an Android phone and install the APK. The app reads Colophon with the publishable key in `app/ui/config.js`. That key is public by design (it ships in every APK) and row-level security lets it read content only; secret keys never go in this repo.
+
 ## Rules
 
 - Content is always free. No paywalls, premium lessons or ads.

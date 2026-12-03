@@ -1,0 +1,11 @@
+{
+  "name": "stylus-app",
+  "private": true,
+  "description": "Build tooling only: the Tauri CLI (the Android Gradle build calls `npm run tauri`).",
+  "scripts": {
+    "tauri": "tauri"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "2.12.6"
+  }
+}

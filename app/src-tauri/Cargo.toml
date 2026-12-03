@@ -1,0 +1,19 @@
+[package]
+name = "stylus-app"
+version = "0.1.0"
+edition = "2021"
+license = "AGPL-3.0-or-later"
+description = "Stylus learner app (Tauri shell: Android first)"
+
+[lib]
+name = "stylus_app_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "~2.7.6", features = [] }
+
+[dependencies]
+tauri = { version = "~2.12.6", features = [] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+stylus-core = { path = "../../core" }
