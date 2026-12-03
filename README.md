@@ -6,30 +6,20 @@ Pāli is the first example language, not the scope. Latin, Ancient Greek, Sanskr
 
 ## Status
 
-Private, pre-release. Current milestone: Pāli lessons 1–3.
+Private, pre-build. The current milestone (Pāli lessons 1–3) is built in [ingest](https://github.com/stylus-commons/ingest) and reviewed in a spreadsheet; the app comes after.
 
-- Lemma frequencies for the Majjhima Nikāya (SuttaCentral text, lemmatised with DPD)
-- Sentence templates for lessons 1–3
-- A DPD-based morphological verifier that rejects any form it can't parse
-- Review of generated items in a spreadsheet
+## How it fits together
 
-## Layout
-
-| Path | Contents | Licence |
-| --- | --- | --- |
-| `pipeline/` | Build-time code: frequency counts, templates, verifier | Undecided (AGPL-3.0 or MIT), set before the repo goes public |
-| `content/pali/` | Generated Pāli course content | CC BY-NC-SA 4.0, inherited from DPD |
-
-Licences are declared per path in `REUSE.toml`. Upstream sources and their conditions are in `SOURCES.md`.
+- **[ingest](https://github.com/stylus-commons/ingest):** build-time automation that turns source texts and dictionaries into verified lesson items.
+- **[colophon](https://github.com/stylus-commons/colophon):** the shared database plus academic sign-in; scholars review and correct items there.
+- **stylus (this repo):** the learner app. It downloads approved lesson packs on request, works offline once cached, and grades answers locally against precomputed answer sets. It never calls an AI.
 
 ## Stack
 
-- Rust throughout: pipeline (frequency counts, templates, verifier) and app.
-- Everything on GitHub: code, review (Colophon is Git-backed), and published lesson packs (GitHub Pages or Releases).
+Rust. Code is hosted on GitHub.
 
 ## Rules
 
 - Content is always free. No paywalls, premium lessons or ads.
-- Upstream data (DPD, SuttaCentral) is fetched at build time, never committed.
-- No textbook text, vocabulary lists or exercises are copied. Lesson order follows de Silva's *Pali Primer*, with credit.
-- AI-proposed sentences are proposals only. They must pass the verifier and scholar review before shipping. AI runs at build time, never in the app.
+- Guest mode keeps all progress on the device; an account is never required for content.
+- Each lesson pack's licence follows its sources (Pāli packs are CC BY-NC-SA 4.0 via DPD).

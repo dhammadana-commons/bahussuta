@@ -1,21 +1,7 @@
-# Upstream data is fetched at build time, never committed
-data/
-
 # Rust
 target/
 
-# Python (tooling only)
-__pycache__/
-*.py[cod]
-.venv/
-venv/
 .env
-*.egg-info/
-.pytest_cache/
-.mypy_cache/
-.ruff_cache/
-
-# OS / editors
 .DS_Store
 .idea/
 .vscode/
