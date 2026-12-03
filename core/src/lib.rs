@@ -74,8 +74,9 @@ pub fn normalise(s: &str, rules: &InputRules) -> String {
 }
 
 fn is_mark(c: char) -> bool {
-    // Combining marks survive (NFC leaves some, e.g. under hieroglyph transliteration).
-    matches!(c as u32, 0x0300..=0x036F | 0x1AB0..=0x1AFF | 0x1DC0..=0x1DFF | 0x20D0..=0x20FF)
+    // Combining marks survive (NFC leaves some, e.g. under hieroglyph transliteration), and
+    // so do Devanāgarī signs such as virāma and anusvāra, so क् and क stay different answers.
+    matches!(c as u32, 0x0300..=0x036F | 0x1AB0..=0x1AFF | 0x1DC0..=0x1DFF | 0x20D0..=0x20FF | 0x0900..=0x0903 | 0x093A..=0x094F | 0x0951..=0x0957 | 0x0962..=0x0963)
 }
 
 fn target_direction(item: &Item) -> bool {
@@ -158,6 +159,17 @@ mod tests {
         let g = grade(&item(EN2T), "sāvako viharati viharati", &InputRules::default());
         assert!(!g.correct);
         assert_eq!(g.extra, vec!["viharati"]);
+    }
+
+    #[test]
+    fn script_letters() {
+        let it = item(r#"{"direction":"roman->glyph","answer":"क्","accepted_answers":["क्"],"tiles":["क","क्","ख"]}"#);
+        let r = InputRules::default();
+        assert!(grade(&it, "क्", &r).correct);
+        assert!(!grade(&it, "क", &r).correct);
+        let it = item(r#"{"direction":"glyph->roman","answer":"ś","accepted_answers":["ś"]}"#);
+        assert!(grade(&it, "ś", &r).correct);
+        assert!(!grade(&it, "s", &r).correct);
     }
 
     #[test]
