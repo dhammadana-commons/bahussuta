@@ -22,7 +22,7 @@ Rust. Code is hosted on GitHub.
 
 ## Preview builds
 
-Every push to `main` or an `app/*` branch builds a debug-signed APK in GitHub Actions and publishes it as a pre-release named `preview-<run>`. Open the release on an Android phone and install the APK. The Colophon URL and publishable key come from the repository secrets `SUPABASE_URL` and `SUPABASE_PUBLISHABLE_KEY`; for local development copy `app/ui/config.example.js` to `app/ui/config.js`.
+Every push to `main` or an `app/*` branch builds a debug-signed APK in GitHub Actions and publishes it as a pre-release named `preview-<run>`. Open the release on an Android phone and install the APK. The app reads Colophon with the publishable key in `app/ui/config.js`. That key is public by design (it ships in every APK) and row-level security lets it read content only; secret keys never go in this repo.
 
 ## Rules
 

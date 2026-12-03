@@ -1,8 +1,8 @@
 name: Android preview
 
 # Builds a debug-signed APK of the Stylus app and publishes it as a GitHub release
-# ("preview-<run>"), so it can be installed straight from a phone. The Colophon URL and
-# publishable key come from repository secrets and are never committed.
+# ("preview-<run>"), so it can be installed straight from a phone. The app reads Colophon
+# with the public, read-only key in app/ui/config.js.
 
 on:
   push:
@@ -33,14 +33,6 @@ jobs:
 
       - name: Rust Android target
         run: rustup target add aarch64-linux-android
-
-      - name: Colophon connection
-        env:
-          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
-          SUPABASE_PUBLISHABLE_KEY: ${{ secrets.SUPABASE_PUBLISHABLE_KEY }}
-        run: |
-          test -n "$SUPABASE_URL" || { echo "::error::SUPABASE_URL secret is not set"; exit 1; }
-          printf 'window.STYLUS_CONFIG = { url: "%s", key: "%s" };\n' "$SUPABASE_URL" "$SUPABASE_PUBLISHABLE_KEY" > app/ui/config.js
 
       - name: Build APK
         working-directory: app
