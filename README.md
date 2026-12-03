@@ -22,6 +22,11 @@ Private, pre-release. Current milestone: Pāli lessons 1–3.
 
 Licences are declared per path in `REUSE.toml`. Upstream sources and their conditions are in `SOURCES.md`.
 
+## Stack
+
+- Rust throughout: pipeline (frequency counts, templates, verifier) and app.
+- Everything on GitHub: code, review (Colophon is Git-backed), and published lesson packs (GitHub Pages or Releases).
+
 ## Rules
 
 - Content is always free. No paywalls, premium lessons or ads.

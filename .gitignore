@@ -1,7 +1,10 @@
 # Upstream data is fetched at build time, never committed
 data/
 
-# Python
+# Rust
+target/
+
+# Python (tooling only)
 __pycache__/
 *.py[cod]
 .venv/
