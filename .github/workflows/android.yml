@@ -1,0 +1,68 @@
+name: Android preview
+
+# Builds a debug-signed APK of the Stylus app and publishes it as a GitHub release
+# ("preview-<run>"), so it can be installed straight from a phone. The Colophon URL and
+# publishable key come from repository secrets and are never committed.
+
+on:
+  push:
+    branches: [main, "app/**"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Core tests
+        run: cargo test -p stylus-core
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Rust Android target
+        run: rustup target add aarch64-linux-android
+
+      - name: Colophon connection
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_PUBLISHABLE_KEY: ${{ secrets.SUPABASE_PUBLISHABLE_KEY }}
+        run: |
+          test -n "$SUPABASE_URL" || { echo "::error::SUPABASE_URL secret is not set"; exit 1; }
+          printf 'window.STYLUS_CONFIG = { url: "%s", key: "%s" };\n' "$SUPABASE_URL" "$SUPABASE_PUBLISHABLE_KEY" > app/ui/config.js
+
+      - name: Build APK
+        working-directory: app
+        env:
+          NDK_HOME: ${{ env.ANDROID_NDK_LATEST_HOME }}
+        run: |
+          npm install --no-save @tauri-apps/cli@2.12.6
+          npx tauri android init --ci
+          npx tauri android build --ci --debug --apk --target aarch64
+          find src-tauri/gen/android -name '*.apk' -exec ls -l {} \;
+          cp "$(find src-tauri/gen/android -name '*.apk' | head -1)" "$GITHUB_WORKSPACE/stylus-preview.apk"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: stylus-preview-apk
+          path: stylus-preview.apk
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "preview-${{ github.run_number }}" stylus-preview.apk \
+            --repo "${{ github.repository }}" --prerelease \
+            --title "Stylus preview ${{ github.run_number }}" \
+            --notes "Debug build from ${{ github.sha }} (${{ github.ref_name }}). Install on Android (64-bit ARM): open on the phone, download, allow installs from your browser when asked."
