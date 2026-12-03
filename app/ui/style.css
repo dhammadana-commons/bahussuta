@@ -265,3 +265,4 @@ h2.topic { font: 600 22px/1.25 var(--display); margin: 4px 0 10px; }
 .dialog { width: 100%; max-width: 520px; background: var(--surface); border-radius: 20px; padding: 20px; display: grid; gap: 10px; }
 .dialog .t { font: 600 22px/1.2 var(--display); }
 .dialog p { margin: 0 0 6px; color: var(--muted); }
+.answer .roman { width: 100%; font-size: 15px; color: var(--muted); margin-top: 4px; }
