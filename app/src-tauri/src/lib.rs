@@ -10,6 +10,8 @@ fn grade(item: Item, response: String, rules: Option<InputRules>) -> Grade {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        // Opens a passage's translation on SuttaCentral (or the text's source) in the browser.
+        .plugin(tauri_plugin_opener::init())
         .invoke_handler(tauri::generate_handler![grade])
         .run(tauri::generate_context!())
         .expect("error while running Stylus");
