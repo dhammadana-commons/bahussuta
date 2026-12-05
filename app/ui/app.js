@@ -831,7 +831,10 @@ function readExtracts(ctx, phase, unit, title, after = null) {
       if (picked) picked.classList.remove("picked");
       picked = b; b.classList.add("picked");
       detail.replaceChildren(
-        h("div", { class: "hw" }, tgt(stripNumber(p.headword || p.form)), p.gloss ? ` "${p.gloss}"` : ""),
+        h("div", { class: "hw" }, tgt(stripNumber(p.headword || p.form)), p.gloss && !(p.senses && p.senses.length > 1) ? ` "${p.gloss}"` : ""),
+        // A spelling with several dictionary readings: every sense, main one first, since
+        // only the context can say which this is.
+        p.senses && p.senses.length > 1 ? h("ol", { class: "senses" }, p.senses.map((g) => h("li", {}, g))) : null,
         p.grammar ? h("div", { class: "gr" }, p.grammar) : null,
         h("div", { class: "st" }, p.status === "gloss" ? "Not taught yet: glossed for you." : p.status === "name" ? "A name." : p.new ? "New in this lesson." : "You know this word."));
     };
