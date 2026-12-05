@@ -495,6 +495,7 @@ async function showLanguages() {
     h("h1", {}, "What are you learning?"),
     h("p", { class: "lead" }, "Pick a language, then the text you want to read. Every lesson is free, given as Dhammadāna."),
     search, list, moreBtn,
+    aiNote(),
   );
   draw();
 }
@@ -749,6 +750,7 @@ async function showLessons(lang, text, curId = null) {
     src ? h("p", { class: "credit" },
       `Lesson order follows ${src.title}${src.author ? ` by ${src.author}` : ""}${src.edition ? ` (${src.edition})` : ""}. `,
       src.note ? `${src.note} ` : "", "Explanations, word lists and exercises are Saṅgīti's own.") : null,
+    aiNote(),
   );
   screen(
     topBar(true, offline ? "Offline copy" : text.title),
@@ -811,6 +813,14 @@ function coverageCard(ctx, passed) {
 function stageLesson(st) {
   return { kind: "reading", number: st.number, topic: st.title, intro_status: st.intro_status,
     intro: { explain: [st.explain, st.follows ? `*Stage order: ${st.follows}.*` : ""].filter(Boolean).join("\n\n"), tables: [], words: st.words } };
+}
+
+// Some learners have moral concerns about AI, so say plainly how it was and wasn't used.
+const AI_USE_URL = "https://github.com/dhammadana-commons/sangiti/blob/main/AI-USE.md";
+function aiNote() {
+  return h("p", { class: "credit" },
+    "This app was built with the help of an AI coding assistant, and some lesson notes were drafted with it for scholar review. Exercises are computed from dictionaries and the texts by fixed rules, and no AI runs in the app. ",
+    h("a", { href: AI_USE_URL, onclick: (e) => { e.preventDefault(); openLink(AI_USE_URL); } }, "How AI was and wasn't used"));
 }
 
 function openLink(url) {
