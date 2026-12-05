@@ -4,6 +4,8 @@
 
 [![License: CC BY-NC-SA 4.0](https://img.shields.io/badge/License-CC%20BY--NC--SA%204.0-lightgrey.svg)](https://creativecommons.org/licenses/by-nc-sa/4.0/)
 
+> **About AI.** The code in this repository was written largely with an AI coding assistant (Claude), directed and reviewed by a human maintainer. Some course text (lesson explanations, sentence templates, some glosses) was drafted with it too, and stays a proposal until a scholar reviews it. The exercises themselves are computed by deterministic rules from dictionaries (for Pāli, the Digital Pāḷi Dictionary) and the texts, SuttaCentral's texts are never sent to a language model, and no AI runs in the apps. Full details, and how to raise a concern: [AI-USE.md](https://github.com/dhammadana-commons/sangiti/blob/main/AI-USE.md).
+
 *Bahussuta* (Pāli: "one who has heard much", learned in the Dhamma) is a free app for learning to read the Buddhist scriptures in their own languages. It is part of **Dhammadāna**, the gift of the Dhamma: every lesson is free, with no ads, paywalls or premium tiers.
 
 Bahussuta works backwards from the text you want to read. Pick a text, and it builds a graded path to it, with a coverage metric ("you know 78% of the words in the Majjhima Nikāya").
