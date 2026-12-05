@@ -536,12 +536,31 @@ async function showTexts(lang, query = "") {
 }
 
 // ------------------------------------------------------------------ learning path
-async function showLessons(lang, text) {
+// A text can have more than one course: the full course, and bridges for learners who
+// finished a course on another text of the same language (no grammar lessons, only the
+// new words and readings). The learner picks; a text with one course goes straight to it.
+async function showLessons(lang, text, curId = null) {
   here = { screen: "path", language_id: lang.id, text_id: text.id };
   loading();
   let cur, items;
   try {
-    const rows = await api(`curricula?text_id=eq.${encodeURIComponent(text.id)}${STORE ? "&store_ready=is.true" : ""}&select=id,title,credit,order_source,lessons(number,topic,kind,sort,intro,intro_status)&limit=1`);
+    if (!curId) {
+      const all = await api(`curricula?text_id=eq.${encodeURIComponent(text.id)}${STORE ? "&store_ready=is.true" : ""}&select=id,title,credit,lessons(number,kind)&order=id`);
+      if (all.length > 1) {
+        // Full courses (with lessons) first.
+        const taught = (c) => c.lessons.filter((l) => l.kind !== "script").length;
+        all.sort((a, b) => taught(b) - taught(a));
+        return screen(
+          topBar(true, text.title),
+          h("h1", {}, "Where are you starting from?"),
+          h("p", { class: "lead" }, "Start from the beginning, or, if you have finished another course, go straight to the new words and readings of this text."),
+          h("div", { class: "cards" }, all.map((c) => h("button", { class: "card", onclick: () => go(() => showLessons(lang, text, c.id)) },
+            h("span", { class: "icon", "aria-hidden": "true" }, taught(c) ? "☸" : "❦"),
+            h("span", {}, h("div", { class: "t" }, c.title), h("div", { class: "s" }, taught(c) ? "Full course: grammar lessons, then readings" : "Readings only: you know the grammar already"))))));
+      }
+      curId = all[0] && all[0].id;
+    }
+    const rows = curId ? await api(`curricula?id=eq.${encodeURIComponent(curId)}&select=id,title,credit,order_source,lessons(number,topic,kind,sort,intro,intro_status)&limit=1`) : [];
     try {
       const extra = await api(`curricula?id=eq.${encodeURIComponent(rows[0].id)}&select=reading_order_source`);
       if (rows[0] && extra[0]) rows[0].reading_order_source = extra[0].reading_order_source;
@@ -550,7 +569,7 @@ async function showLessons(lang, text) {
     if (!cur) return screen(topBar(true), h("h1", {}, text.title), h("p", { class: "lead" }, "No lessons yet."));
     // The whole curriculum at once: one request, and every lesson is then cached offline.
     items = await api(`items?curriculum_id=eq.${encodeURIComponent(cur.id)}&select=id,lesson,direction,template,prompt,answer,accepted_answers,tiles,slots,verification,status`);
-  } catch (e) { return failed(e, () => showLessons(lang, text)); }
+  } catch (e) { return failed(e, () => showLessons(lang, text, curId)); }
   // Reading phase: real passages of the text, reading stages and coverage. Optional, so a
   // Saṅgīti without the reading tables still shows the path.
   const reading = { extracts: [], stages: [], coverage: [] };
@@ -597,7 +616,8 @@ async function showLessons(lang, text) {
   const extractsFor = (phase, unit) => reading.extracts.filter((e) => e.phase === phase && e.unit === unit);
   const readAll = (phase, unit) => { const xs = extractsFor(phase, unit); return xs.length > 0 && xs.every((e) => hasRead(cur.id, e.id)); };
   const grammar = lessons.filter((l) => l.kind !== "script");
-  const allPassed = grammar.length > 0 && grammar.every((l) => passed(l.number));
+  // A bridge course has no grammar lessons: its reading stages open in order from the start.
+  const allPassed = grammar.every((l) => passed(l.number));
   const stageOpen = (k) => allPassed && (k === 0 || readAll(2, reading.stages[k - 1].number));
   function openReadingSheet(phase, unit, open, title, sub) {
     const xs = extractsFor(phase, unit);
@@ -680,7 +700,8 @@ function coverageCard(ctx, passed) {
   const cov = ctx.reading.coverage;
   if (!cov.length) return null;
   const byKey = (p, u) => cov.find((c) => c.phase === p && c.unit === u);
-  let now = null, next = null;
+  // Phase 2, unit 0: where a bridge course starts (what the prior course already reads).
+  let now = byKey(2, 0) || null, next = null;
   for (const l of ctx.lessons.filter((x) => x.kind !== "script")) {
     const c = byKey(1, l.number);
     if (!c) continue;
