@@ -1,7 +1,7 @@
 name: Android preview
 
 # Builds a debug-signed APK of the Bahussuta app and publishes it as a GitHub release
-# ("preview-<run>"), so it can be installed straight from a phone. The app reads Colophon
+# ("preview-<run>"), so it can be installed straight from a phone. The app reads Saṅgīti
 # with the public, read-only key in app/ui/config.js.
 
 on:
