@@ -112,6 +112,12 @@ button { font: inherit; color: inherit; }
 .kind { color: var(--muted); font-size: 14px; margin: 20px 0 6px; }
 .prompt { font: 400 24px/1.35 var(--serif); margin: 0 0 6px; }
 .draft { font-size: 12px; color: var(--muted); }
+/* Where an exercise sentence comes from: a quotation (with its reference) or practice. */
+.origin { font-size: 12px; color: var(--muted); margin: 2px 0 8px; }
+.origin .tag { display: inline-block; padding: 1px 8px; border-radius: 999px; font-weight: 600; letter-spacing: .02em; }
+.origin.real .tag { background: var(--accent); color: var(--accent-ink); }
+.origin.real a { color: var(--accent-text); }
+.origin.practice .tag { border: 1px solid var(--line, currentColor); }
 
 .answer {
   min-height: 64px; border-bottom: 2px solid var(--line); padding: 10px 0;

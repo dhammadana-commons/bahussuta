@@ -1338,6 +1338,7 @@ function exercise(st) {
   };
 
   const flagged = item.verification && item.verification.status === "flag";
+  const origin = sentenceOrigin(item, script, st.lang);
   const word = pk && item.slots && item.slots.length === 1 ? item.slots[0] : null;
   const ask = pk ? PASSAGE_ASK[pk](word ? `“${native(word.form)}”` : "") : null;
   if (pk === "translate") check.textContent = "Compare";
@@ -1347,6 +1348,7 @@ function exercise(st) {
     h("div", { class: "kind" }, pk ? ask : script ? SCRIPT_ASK[item.direction] : GRAMMAR_ASK[item.template] || `Translate into ${langName(target, st.lang)}`),
     pk ? h("p", { class: "prompt passage-q", lang: st.lang.id }, passageText(item.prompt)) :
     h("p", { class: "prompt" + (script && item.direction !== "sound->glyph" ? " glyph" : ""), lang: promptLang }, !script && !intoTarget ? tgt(item.prompt) : inline(item.prompt)),
+    origin,
     pk === "cloze" && word ? h("p", { class: "hint" }, h("i", {}, tgt(stripNumber(word.headword))), ` “${word.english}”`) : null,
     st.review.has(item.id) && !st.retried.has(item.id) ? h("div", { class: "draft" }, "Review") : null,
     script ? null : h("div", { class: "draft" }, flagged ? "Draft exercise, flagged for a scholar's check" : "Draft exercise, not yet reviewed"),
@@ -1356,6 +1358,24 @@ function exercise(st) {
     check,
   );
   drawArea();
+}
+
+// Learners should know which sentences are real Pāli (or Sanskrit…) and which were made
+// up to drill a lesson's grammar: real ones carry their reference (verification.citation,
+// set by the engine on quotations of the text); template sentences are practice sentences.
+// Single-word grammar drills and script items get no label.
+function sentenceOrigin(item, script, lang) {
+  if (script) return null;
+  const v = item.verification || {};
+  if (v.citation) {
+    const name = (lang && lang.name) || "text";
+    return h("div", { class: "origin real" },
+      h("span", { class: "tag" }, `Real ${name}`), " · ",
+      v.url ? h("a", { href: v.url, onclick: (e) => { e.preventDefault(); openLink(v.url); } }, v.citation) : v.citation);
+  }
+  if ((item.template || "").startsWith("grammar:") || (item.template || "").startsWith("passage:")) return null;
+  return h("div", { class: "origin practice" },
+    h("span", { class: "tag" }, "Practice sentence"), " · made up to drill this lesson's grammar, not a quotation");
 }
 
 function finish(st) {
