@@ -1080,8 +1080,14 @@ function exercise(st) {
     // The grader compares folded forms (no diacritics); show the learner's own spelling.
     const typed = response().split(/\s+/).filter(Boolean);
     const said = (f) => typed.find((t) => normalise(t, rules) === f) || f;
-    const notes = (g.words || []).filter((w) => !w.ok).map((w) =>
-      h("li", {}, w.note === "missing" ? `Missing: ${native(w.expected)} (${w.grammar})` : `${native(said(w.given))} → ${native(w.expected)} (${w.note}, ${w.grammar})`));
+    // Uninflected words carry no grammar label, so skip the empty brackets; a fixed-order
+    // miss is one note about the whole sentence, not one per word.
+    const why = (...xs) => { const t = xs.filter(Boolean).join(", "); return t ? ` (${t})` : ""; };
+    const wrong = (g.words || []).filter((w) => !w.ok);
+    const moved = wrong.filter((w) => w.note === "word order");
+    const notes = wrong.filter((w) => w.note !== "word order").map((w) =>
+      h("li", {}, w.note === "missing" ? `Missing: ${native(w.expected)}${why(w.grammar)}` : `${native(said(w.given))} → ${native(w.expected)}${why(w.note, w.grammar)}`));
+    if (moved.length) notes.unshift(h("li", {}, `Word order: the words are right, but the order should be ${moved.map((w) => native(w.expected)).join(" ")}`));
     if (g.extra && g.extra.length) notes.push(h("li", {}, `Not needed: ${g.extra.map((f) => native(said(f))).join(", ")}`));
     const sound = script && item.direction !== "sound->glyph" && item.verification && item.verification.note;
     fb.replaceChildren(h("div", { class: `feedback ${g.correct ? "good" : "bad"}` },
