@@ -1,5 +1,5 @@
-// Colophon connection. The publishable key is public by design: it ships inside every
-// APK, and Colophon's row-level security allows it to read content and nothing else
+// Saṅgīti connection. The publishable key is public by design: it ships inside every
+// APK, and Saṅgīti's row-level security allows it to read content and nothing else
 // (writes need a signed-in scholar account). Never put a secret key here.
 window.STYLUS_CONFIG = {
   url: "https://iaxohimkaenwydlzivij.supabase.co",

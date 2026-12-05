@@ -2,5 +2,5 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 fn main() {
-    stylus_app_lib::run()
+    bahussuta_app_lib::run()
 }

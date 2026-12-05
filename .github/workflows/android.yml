@@ -1,6 +1,6 @@
 name: Android preview
 
-# Builds a debug-signed APK of the Stylus app and publishes it as a GitHub release
+# Builds a debug-signed APK of the Bahussuta app and publishes it as a GitHub release
 # ("preview-<run>"), so it can be installed straight from a phone. The app reads Colophon
 # with the public, read-only key in app/ui/config.js.
 
@@ -20,7 +20,7 @@ jobs:
       - uses: actions/checkout@v5
 
       - name: Core tests
-        run: cargo test -p stylus-core
+        run: cargo test -p bahussuta-core
 
       - uses: actions/setup-java@v5
         with:
@@ -44,18 +44,18 @@ jobs:
           npx tauri android init --ci
           npx tauri android build --ci --debug --apk --target aarch64
           find src-tauri/gen/android -name '*.apk' -exec ls -l {} \;
-          cp "$(find src-tauri/gen/android -name '*.apk' | head -1)" "$GITHUB_WORKSPACE/stylus-preview.apk"
+          cp "$(find src-tauri/gen/android -name '*.apk' | head -1)" "$GITHUB_WORKSPACE/bahussuta-preview.apk"
 
       - uses: actions/upload-artifact@v4
         with:
-          name: stylus-preview-apk
-          path: stylus-preview.apk
+          name: bahussuta-preview-apk
+          path: bahussuta-preview.apk
 
       - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "preview-${{ github.run_number }}" stylus-preview.apk \
+          gh release create "preview-${{ github.run_number }}" bahussuta-preview.apk \
             --repo "${{ github.repository }}" --prerelease \
-            --title "Stylus preview ${{ github.run_number }}" \
+            --title "Bahussuta preview ${{ github.run_number }}" \
             --notes "Debug build from ${{ github.sha }} (${{ github.ref_name }}). Install on Android (64-bit ARM): open on the phone, download, allow installs from your browser when asked."

@@ -1,5 +1,5 @@
-// Stylus learner UI: language > target text > path > lesson (notes, words, matching) > exercises.
-// Lesson data comes from Colophon (Supabase REST, public read). Answers are graded by the
+// Bahussuta learner UI: language > target text > path > lesson (notes, words, matching) > exercises.
+// Lesson data comes from Saṅgīti (Supabase REST, public read). Answers are graded by the
 // Rust core through Tauri; in a plain browser (development) a small JS port stands in.
 "use strict";
 
@@ -18,14 +18,14 @@ const store = {
 // lessons already opened once work offline.
 let offline = false;
 async function api(path) {
-  if (!CFG.url || !CFG.key) throw new Error("This build has no Colophon connection configured.");
+  if (!CFG.url || !CFG.key) throw new Error("This build has no Saṅgīti connection configured.");
   const key = "cache:" + path;
   try {
     const ctl = new AbortController();
     const t = setTimeout(() => ctl.abort(), 8000);
     const r = await fetch(`${CFG.url}/rest/v1/${path}`, { headers: { apikey: CFG.key }, signal: ctl.signal });
     clearTimeout(t);
-    if (!r.ok) throw new Error(`Colophon answered ${r.status}`);
+    if (!r.ok) throw new Error(`Saṅgīti answered ${r.status}`);
     const data = await r.json();
     store.set(key, data);
     offline = false;
@@ -107,7 +107,7 @@ async function grade(item, response, rules) {
   return gradeJs(item, response, rules);
 }
 
-// Browser-only stand-in for stylus-core::grade (same rules, kept deliberately small).
+// Browser-only stand-in for bahussuta-core::grade (same rules, kept deliberately small).
 function normalise(s, rules) {
   let t = s.normalize("NFC").toLowerCase();
   for (const [a, b] of Object.entries((rules && rules.fold) || {})) t = t.split(a).join(b);
@@ -222,10 +222,10 @@ function topBar(canGoBack, label) {
 }
 function loading() { screen(h("p", { class: "loading" }, "Loading…")); }
 function failed(e, retry) {
-  screen(topBar(nav.stack.length > 1), h("h1", {}, "Can't reach Colophon"), h("p", { class: "error" }, String(e.message || e)),
+  screen(topBar(nav.stack.length > 1), h("h1", {}, "Can't reach Saṅgīti"), h("p", { class: "error" }, String(e.message || e)),
     h("button", { class: "primary", onclick: retry }, "Try again"));
 }
-// Icons are text (an emoji or a letter) or an SVG drawing from Colophon. SVG goes through
+// Icons are text (an emoji or a letter) or an SVG drawing from Saṅgīti. SVG goes through
 // an <img> so it can never run script; currentColor becomes the theme's accent.
 function icon(v, fallback) {
   if (typeof v === "string" && v.trim().startsWith("<svg")) {
@@ -240,7 +240,7 @@ function shuffle(a) {
   return a;
 }
 const langName = (code, lang) => (code === "en" ? "English" : lang.name);
-// Search ignores case and diacritics: "gita" finds "Gītā".
+// Search ignores case and diacritics: "nikaya" finds "Nikāya".
 const fold = (s) => (s || "").normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
 const cap = (s) => (s ? s[0].toUpperCase() + s.slice(1) : "");
 const stripNumber = (w) => (w || "").replace(/ \d+$/, "");
@@ -284,7 +284,7 @@ const label = (v) => LABELS[v] || v;
 
 // ------------------------------------------------------------------ language list
 let langQuery = ""; // kept while the app is open, so back from a text returns to the same search
-// The catalogue lives in Colophon, so new languages and texts appear without an app update.
+// The catalogue lives in Saṅgīti, so new languages and texts appear without an app update.
 // It loads a page at a time; search covers language names and their texts' titles.
 async function showLanguages() {
   const state = { langs: [], more: true, q: langQuery };
@@ -329,7 +329,7 @@ async function showLanguages() {
   screen(
     topBar(false, offline ? "Offline copy" : null),
     h("h1", {}, "What are you learning?"),
-    h("p", { class: "lead" }, "Pick a language, then the text you want to read."),
+    h("p", { class: "lead" }, "Pick a language, then the text you want to read. Every lesson is free, given as Dhammadāna."),
     search, list, moreBtn,
   );
   draw();
@@ -390,7 +390,7 @@ async function showLessons(lang, text) {
     items = await api(`items?curriculum_id=eq.${encodeURIComponent(cur.id)}&select=id,lesson,direction,template,prompt,answer,accepted_answers,tiles,slots,verification,status`);
   } catch (e) { return failed(e, () => showLessons(lang, text)); }
   // Reading phase: real passages of the text, reading stages and coverage. Optional, so a
-  // Colophon without the reading tables still shows the path.
+  // Saṅgīti without the reading tables still shows the path.
   const reading = { extracts: [], stages: [], coverage: [] };
   try {
     const id = encodeURIComponent(cur.id);
@@ -495,7 +495,7 @@ async function showLessons(lang, text) {
     reading.extracts.length ? h("p", { class: "credit" }, "Passages are from the source text as published (see the course credits); glosses are dictionary first senses, awaiting a scholar's review.") : null,
     src ? h("p", { class: "credit" },
       `Lesson order follows ${src.title}${src.author ? ` by ${src.author}` : ""}${src.edition ? ` (${src.edition})` : ""}. `,
-      src.note ? `${src.note} ` : "", "Explanations, word lists and exercises are Colophon's own.") : null,
+      src.note ? `${src.note} ` : "", "Explanations, word lists and exercises are Saṅgīti's own.") : null,
   );
   const current = lessons.findIndex((l, k) => unlocked(k) && !passed(l.number));
   if (current >= 0) openSheet(lessons[current], current);

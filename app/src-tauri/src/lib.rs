@@ -1,6 +1,6 @@
 //! Tauri shell. The UI (app/ui) fetches lesson data from Colophon and asks Rust to grade.
 
-use stylus_core::{grade as grade_item, Grade, InputRules, Item};
+use bahussuta_core::{grade as grade_item, Grade, InputRules, Item};
 
 #[tauri::command]
 fn grade(item: Item, response: String, rules: Option<InputRules>) -> Grade {
@@ -14,5 +14,5 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .invoke_handler(tauri::generate_handler![grade])
         .run(tauri::generate_context!())
-        .expect("error while running Stylus");
+        .expect("error while running Bahussuta");
 }

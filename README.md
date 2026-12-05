@@ -1,28 +1,26 @@
-# Stylus
+# Bahussuta
 
-Stylus teaches dead languages by working backwards from the text you want to read. Pick a target text, and Stylus builds a graded path to it, with a coverage metric ("you know 78% of the words in Majjhima 1").
+*Bahussuta* (Pāli: "one who has heard much", learned in the Dhamma) is a free app for learning to read the Buddhist scriptures in their own languages. It is part of **Dhammadāna**, the gift of the Dhamma: every lesson is free, with no ads, paywalls or premium tiers.
 
-Pāli is the first example language, not the scope. Latin, Ancient Greek, Sanskrit and Akkadian follow.
+Bahussuta works backwards from the text you want to read. Pick a text, and it builds a graded path to it, with a coverage metric ("you know 78% of the words in the Majjhima Nikāya").
 
-## Status
-
-Private, pre-build. The current milestone (Pāli lessons 1–3) is built by Colophon's ingestion engine and reviewed in a spreadsheet; the app comes after.
+Pāli comes first: the Majjhima Nikāya now, then the other Nikāyas one by one. The structure is multilingual so Buddhist texts in Sanskrit (the Bodhicaryāvatāra is next), Classical Chinese and Tibetan can follow.
 
 ## How it fits together
 
-- **[colophon](https://github.com/stylus-commons/colophon):** the course design studio: the course database with academic sign-in, the ingestion engine that builds candidate lessons from source texts, and a small web/mobile UI where scholars review and correct them.
-- **stylus (this repo):** the learner app. It downloads approved lesson packs on request, works offline once cached, and grades answers locally against precomputed answer sets. It never calls an AI.
+- **[sangiti](https://github.com/dhammadana-commons/sangiti):** *Saṅgīti*, the communal recitation where the canon was checked together. The course database with academic sign-in, the ingestion engine that builds candidate lessons from source texts, and a small web UI where scholars review and correct them.
+- **bahussuta (this repo):** the learner app. It downloads approved lesson packs on request, works offline once cached, and grades answers locally against precomputed answer sets. It never calls an AI.
 
 ## Stack
 
 Rust. Code is hosted on GitHub.
 
-- `core/` (`stylus-core`): answer checking. Normalises (NFC, case, punctuation, per-language folds) and grades a response against a Colophon item's precomputed answers. Into the target language, word order is free and each word is checked against its slot, so the app can say "right word, wrong form".
-- `app/`: the Tauri 2 app (Android first). `app/ui/` is the interface: language → target text → lessons → exercises, answered with word tiles or the language's in-app keyboard (declared by Colophon per language, so hieroglyphs or cuneiform never depend on the phone's keyboard). `app/src-tauri/` is the Rust shell exposing `grade`.
+- `core/` (`bahussuta-core`): answer checking. Normalises (NFC, case, punctuation, per-language folds) and grades a response against a Saṅgīti item's precomputed answers. Into the target language, word order is free and each word is checked against its slot, so the app can say "right word, wrong form".
+- `app/`: the Tauri 2 app (Android first). `app/ui/` is the interface: language → target text → lessons → exercises, answered with word tiles or the language's in-app keyboard (declared by Saṅgīti per language, so Devanāgarī or other scripts never depend on the phone's keyboard). `app/src-tauri/` is the Rust shell exposing `grade`.
 
 ## Preview builds
 
-Every push to `main` or an `app/*` branch builds a debug-signed APK in GitHub Actions and publishes it as a pre-release named `preview-<run>`. Open the release on an Android phone and install the APK. The app reads Colophon with the publishable key in `app/ui/config.js`. That key is public by design (it ships in every APK) and row-level security lets it read content only; secret keys never go in this repo.
+Every push to `main` or an `app/*` branch builds a debug-signed APK in GitHub Actions and publishes it as a pre-release named `preview-<run>`. Open the release on an Android phone and install the APK. The app reads Saṅgīti with the publishable key in `app/ui/config.js`. That key is public by design (it ships in every APK) and row-level security lets it read content only; secret keys never go in this repo.
 
 ## Rules
 
@@ -32,7 +30,7 @@ Every push to `main` or an `app/*` branch builds a debug-signed APK in GitHub Ac
 
 ## Learning path and reviews
 
-- Lessons form a path, in Colophon's `sort` order: each opens once the one before it is
+- Lessons form a path, in Saṅgīti's `sort` order: each opens once the one before it is
   passed at 80% in a session. Script lessons (letters to sounds, declared by the language
   pack) sit on the same path, just before the grammar lesson they prepare for.
 - Every lesson teaches before it tests: the lesson's notes and paradigm tables, its new
@@ -45,8 +43,8 @@ Every push to `main` or an `app/*` branch builds a debug-signed APK in GitHub Ac
   from earlier lessons; the Review button runs due exercises only. A missed exercise
   also comes back once at the end of the session.
 - Curricula are cached on the device after the first load, so opened courses work offline.
-- The language and text lists come from Colophon a page at a time, with search across
-  language names and text titles (ignoring diacritics: "gita" finds the Gītā).
+- The language and text lists come from Saṅgīti a page at a time, with search across
+  language names and text titles (ignoring diacritics: "nikaya" finds the Nikāyas).
 
 ## Navigation
 
