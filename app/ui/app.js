@@ -285,7 +285,8 @@ function topBar(canGoBack, label) {
     h("span", { class: "badge" }, label || "Preview"),
     reportButton());
 }
-function loading() { screen(h("p", { class: "loading" }, "Loading…")); }
+// The first load keeps the static splash from index.html (logo and name).
+function loading() { if (!app.querySelector(".splash")) screen(h("p", { class: "loading" }, "Loading…")); }
 function failed(e, retry) {
   screen(topBar(nav.stack.length > 1), h("h1", {}, "Can't reach Saṅgīti"), h("p", { class: "error" }, String(e.message || e)),
     h("button", { class: "primary", onclick: retry }, "Try again"));
@@ -488,6 +489,7 @@ async function showLanguages() {
 
   screen(
     topBar(false, offline ? "Offline copy" : null),
+    h("div", { class: "brand-logo", role: "img", "aria-label": "Dhammadāna" }),
     h("h1", {}, "What are you learning?"),
     h("p", { class: "lead" }, "Pick a language, then the text you want to read. Every lesson is free, given as Dhammadāna."),
     search, list, moreBtn,
