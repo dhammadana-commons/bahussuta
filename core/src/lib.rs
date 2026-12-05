@@ -13,6 +13,10 @@ use unicode_normalization::UnicodeNormalization;
 pub struct InputRules {
     #[serde(default)]
     pub fold: BTreeMap<String, String>,
+    /// "fixed" when word order carries the roles (Classical Chinese): into the target
+    /// language, the words must come in the answer's order. Default: free order.
+    #[serde(default)]
+    pub word_order: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -92,35 +96,82 @@ pub fn grade(item: &Item, response: &str, rules: &InputRules) -> Grade {
         let correct = item.accepted_answers.iter().chain(std::iter::once(&item.answer)).any(|a| normalise(a, rules) == r);
         return Grade { correct, answer: item.answer.clone(), words: vec![], extra: vec![] };
     }
-    let mut given: Vec<String> = normalise(response, rules).split(' ').filter(|w| !w.is_empty()).map(str::to_string).collect();
+    // Tokens are words, or syllables/characters where the script has no spaces (Tibetan
+    // tsheg is punctuation, so it splits like a space). A slot's form may span several
+    // tokens (རྒྱལ་པོས = རྒྱལ + པོས), so slots match contiguous runs.
+    let given: Vec<String> = normalise(response, rules).split(' ').filter(|w| !w.is_empty()).map(str::to_string).collect();
+    let toks = |f: &str| -> Vec<String> { normalise(f, rules).split(' ').filter(|w| !w.is_empty()).map(str::to_string).collect() };
     let tiles: Vec<String> = item.tiles.iter().map(|t| normalise(t, rules)).collect();
-    let mut words = Vec::new();
-    // First pass: exact matches, so a correct word is never consumed by the wrong slot.
-    let mut taken: Vec<Option<String>> = vec![None; item.slots.len()];
+    let mut used = vec![false; given.len()];
+    // Where a run of unused tokens equal to `want` starts, if anywhere.
+    let find = |want: &[String], used: &[bool]| -> Option<usize> {
+        if want.is_empty() || want.len() > given.len() {
+            return None;
+        }
+        (0..=given.len() - want.len()).find(|&p| (0..want.len()).all(|k| !used[p + k] && given[p + k] == want[k]))
+    };
+    // First pass: exact matches, longest forms first, so a correct word is never consumed
+    // by the wrong slot.
+    let mut taken: Vec<Option<(usize, usize)>> = vec![None; item.slots.len()];
     for (i, s) in item.slots.iter().enumerate() {
-        let ok: Vec<String> = s.accepted_forms.iter().chain(std::iter::once(&s.form)).map(|f| normalise(f, rules)).collect();
-        if let Some(p) = given.iter().position(|g| ok.contains(g)) {
-            taken[i] = Some(given.remove(p));
+        let mut ok: Vec<Vec<String>> = s.accepted_forms.iter().chain(std::iter::once(&s.form)).map(|f| toks(f)).collect();
+        ok.sort_by_key(|t| std::cmp::Reverse(t.len()));
+        for want in &ok {
+            if let Some(p) = find(want, &used) {
+                (p..p + want.len()).for_each(|k| used[k] = true);
+                taken[i] = Some((p, want.len()));
+                break;
+            }
         }
     }
+    let run = |p: usize, n: usize| given[p..p + n].join(" ");
+    let mut words = Vec::new();
+    let mut placed: Vec<(usize, usize)> = Vec::new(); // (position in answer, position given)
+    let answer_toks = toks(&item.answer);
     for (i, s) in item.slots.iter().enumerate() {
         let grammar = s.features.values().cloned().collect::<Vec<_>>().join(" ");
-        match &taken[i] {
-            Some(g) => words.push(WordResult { expected: s.form.clone(), given: Some(g.clone()), ok: true, note: None, grammar }),
+        let form = toks(&s.form);
+        match taken[i] {
+            Some((p, n)) => {
+                let want_at = (0..answer_toks.len()).find(|&a| answer_toks[a..].starts_with(&form)).unwrap_or(i);
+                placed.push((want_at, p));
+                words.push(WordResult { expected: s.form.clone(), given: Some(run(p, n)), ok: true, note: None, grammar })
+            }
             None => {
-                // A leftover word sharing the slot's stem is "right word, wrong form".
-                let stem: String = normalise(&s.form, rules).chars().take(3).collect();
-                let near = given.iter().position(|g| g.starts_with(&stem) && (tiles.contains(g) || g.chars().count() > 2));
+                // A leftover word sharing the slot's stem (its first syllable, for forms of
+                // several) is "right word, wrong form".
+                let near = if form.len() > 1 {
+                    (0..given.len()).find(|&p| !used[p] && given[p] == form[0])
+                } else {
+                    let stem: String = form.first().map(|f| f.chars().take(3).collect()).unwrap_or_default();
+                    (0..given.len()).find(|&p| !used[p] && given[p].starts_with(&stem) && (tiles.contains(&given[p]) || given[p].chars().count() > 2))
+                };
                 let (gv, note) = match near {
-                    Some(p) => (Some(given.remove(p)), "right word, wrong form"),
+                    Some(p) => {
+                        let n = (p..given.len().min(p + form.len())).take_while(|&k| !used[k]).count().max(1);
+                        (p..p + n).for_each(|k| used[k] = true);
+                        (Some(run(p, n)), "right word, wrong form")
+                    }
                     None => (None, "missing"),
                 };
                 words.push(WordResult { expected: s.form.clone(), given: gv, ok: false, note: Some(note.into()), grammar });
             }
         }
     }
-    let correct = words.iter().all(|w| w.ok) && given.is_empty();
-    Grade { correct, answer: item.answer.clone(), words, extra: given }
+    // Fixed word order: the words found must come in the order the answer has them.
+    if rules.word_order.as_deref() == Some("fixed") && words.iter().all(|w| w.ok) {
+        let mut by_answer = placed.clone();
+        by_answer.sort();
+        if by_answer.windows(2).any(|w| w[0].1 > w[1].1) {
+            for w in words.iter_mut() {
+                w.ok = false;
+                w.note = Some("word order".into());
+            }
+        }
+    }
+    let extra: Vec<String> = given.iter().zip(&used).filter(|(_, u)| !**u).map(|(g, _)| g.clone()).collect();
+    let correct = words.iter().all(|w| w.ok) && extra.is_empty();
+    Grade { correct, answer: item.answer.clone(), words, extra }
 }
 
 #[cfg(test)]
@@ -137,7 +188,7 @@ mod tests {
 
     #[test]
     fn any_order_and_folds() {
-        let rules = InputRules { fold: [("ṁ".to_string(), "ṃ".to_string())].into() };
+        let rules = InputRules { fold: [("ṁ".to_string(), "ṃ".to_string())].into(), ..Default::default() };
         let it = item(EN2T);
         assert!(grade(&it, "Viharati sāvako", &rules).correct);
         assert!(grade(&it, "sāvako viharati.", &rules).correct);
@@ -170,6 +221,32 @@ mod tests {
         let it = item(r#"{"direction":"glyph->roman","answer":"ś","accepted_answers":["ś"]}"#);
         assert!(grade(&it, "ś", &r).correct);
         assert!(!grade(&it, "s", &r).correct);
+    }
+
+    // Tibetan: tsheg separates syllables, forms span several, answers may be typed with
+    // or without spaces between words.
+    const BO: &str = r#"{"direction":"en->xct","answer":"རྒྱལ་པོས་ཆོས་ཐོས་སོ།","tiles":["རྒྱལ་པོས","རྒྱལ་པོ","ཆོས","ཐོས་སོ"],
+      "slots":[{"form":"རྒྱལ་པོས","features":{"case":"agn"}},{"form":"ཆོས","features":{"case":"abs"}},{"form":"ཐོས་སོ","features":{"mood":"ind"}}]}"#;
+
+    #[test]
+    fn syllable_runs() {
+        let r = InputRules::default();
+        assert!(grade(&item(BO), "རྒྱལ་པོས་ཆོས་ཐོས་སོ།", &r).correct);
+        assert!(grade(&item(BO), "རྒྱལ་པོས ཆོས ཐོས་སོ", &r).correct);
+        let g = grade(&item(BO), "རྒྱལ་པོ་ཆོས་ཐོས་སོ", &r);
+        assert!(!g.correct);
+        assert_eq!(g.words[0].note.as_deref(), Some("right word, wrong form"));
+        assert!(g.words[1].ok && g.words[2].ok);
+    }
+
+    #[test]
+    fn fixed_order() {
+        let free = InputRules::default();
+        let fixed = InputRules { word_order: Some("fixed".into()), ..Default::default() };
+        let it = item(r#"{"direction":"en->lzh","answer":"色即是空","slots":[{"form":"色"},{"form":"即是"},{"form":"空"}]}"#);
+        assert!(grade(&it, "色 即是 空", &fixed).correct);
+        assert!(!grade(&it, "空 即是 色", &fixed).correct);
+        assert!(grade(&it, "空 即是 色", &free).correct);
     }
 
     #[test]
