@@ -290,3 +290,11 @@ h2.topic { font: 600 22px/1.25 var(--display); margin: 4px 0 10px; }
 .worddetail .hw { font: 400 20px/1.3 var(--serif); }
 .worddetail .gr, .worddetail .st { color: var(--muted); font-size: 14px; margin-top: 4px; }
 .note { color: var(--muted); font-size: 14px; }
+
+/* Picker keyboard: romanisation typed so far, then candidate words to tap. */
+.kb .candidates { display: flex; flex-wrap: wrap; gap: 6px; min-height: 48px; align-items: center; padding: 4px 0; }
+.kb .candidates .spelled { font-style: italic; opacity: .7; margin-right: 4px; }
+.kb .candidates .cand { display: inline-flex; flex-direction: column; align-items: center; padding: 4px 10px; min-width: 44px; }
+.kb .candidates .cand .nat { font-size: 1.3em; }
+.kb .candidates .cand .rom { font-size: .7em; opacity: .75; }
+.letters .letter .meaning { font-weight: 600; }
