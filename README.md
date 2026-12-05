@@ -2,6 +2,8 @@
 
 # Bahussuta
 
+[![License: CC BY-NC-SA 4.0](https://img.shields.io/badge/License-CC%20BY--NC--SA%204.0-lightgrey.svg)](https://creativecommons.org/licenses/by-nc-sa/4.0/)
+
 *Bahussuta* (Pāli: "one who has heard much", learned in the Dhamma) is a free app for learning to read the Buddhist scriptures in their own languages. It is part of **Dhammadāna**, the gift of the Dhamma: every lesson is free, with no ads, paywalls or premium tiers.
 
 Bahussuta works backwards from the text you want to read. Pick a text, and it builds a graded path to it, with a coverage metric ("you know 78% of the words in the Majjhima Nikāya").
@@ -66,3 +68,15 @@ exercise id, prompt, expected answer, the learner's answer) and nothing personal
 account, device id or address. Reports queue on the device (`reports:queue`) and go to
 Saṅgīti's write-only `reports` table when online; an Action in sangiti files them as
 GitHub issues (sangiti `docs/reports.md`).
+
+## Licence
+
+[![License: CC BY-NC-SA 4.0](https://img.shields.io/badge/License-CC%20BY--NC--SA%204.0-lightgrey.svg)](https://creativecommons.org/licenses/by-nc-sa/4.0/)
+
+Copyright © 2026 Dhammadāna Commons contributors. Code and content are licensed under [Creative Commons Attribution-NonCommercial-ShareAlike 4.0 International](LICENSE) (CC BY-NC-SA 4.0), unless `REUSE.toml` declares otherwise for a path. That means anyone may use, share and adapt this work for non-commercial purposes, with attribution, under the same licence. CC BY-NC-SA is not an OSI open-source licence; that is deliberate.
+
+**Dhammadāna.** These tools and courses are a gift of the Dhamma, and the Dhamma is not for sale. Please do not clone them into a paid product: the licence forbids it, and so does the spirit in which they are given.
+
+**Attribution.** Credit "Dhammadāna Commons contributors" with a link to this repository, plus the upstream sources listed in [SOURCES.md](https://github.com/dhammadana-commons/sangiti/blob/main/SOURCES.md) where you reuse course content.
+
+Contributions are welcome under the same licence, with a DCO sign-off: see [CONTRIBUTING.md](CONTRIBUTING.md).
