@@ -173,12 +173,45 @@ function toNative(text, t) {
 // Target-language text as the learner should see it: in the script, with the romanisation
 // beneath as a helper, when the language pack asks for it; otherwise as is.
 let SCRIPT = null; // to_roman table of the current language, when it teaches in its script
+// Languages whose items are stored in their own script (input.native_items: Tibetan,
+// Chinese): text is shown as is, with a romanisation from input.romanise beneath.
+let NATIVE = null; // { keys: romanise keys, longest first, table }
 function useLanguage(lang) {
   const i = (lang && lang.input) || {};
   SCRIPT = i.display_script && i.script_keyboard ? i.script_keyboard.to_roman : null;
+  NATIVE = i.native_items ? {
+    table: i.romanise || {},
+    keys: Object.keys(i.romanise || {}).sort((a, b) => b.length - a.length),
+    // Where the romanisation shows: by default on teaching screens (notes, tables,
+    // flashcards) but not in exercises, so practice is in the script alone.
+    where: i.romanise_in || ["teach"],
+  } : null;
+  // Scripts that read small at the Latin text size (Tibetan) set a scale for their glyphs.
+  document.documentElement.style.setProperty("--nat-scale", String(i.font_scale || 1));
+}
+let IN_EXERCISE = false; // set while an exercise screen is drawn
+// Romanisation of native-script text by longest match in the romanise table (keys may be
+// syllables, characters or whole words). Separators (tsheg, spaces) become spaces; a
+// shad/full stop becomes "/"; anything unknown is left out.
+function romanise(text) {
+  if (!NATIVE || !text) return "";
+  const src = [...text.normalize("NFC")].join("");
+  const out = [];
+  for (let i = 0; i < src.length;) {
+    const k = NATIVE.keys.find((x) => src.startsWith(x, i));
+    if (k) { out.push(NATIVE.table[k]); i += k.length; continue; }
+    const c = src[i];
+    if (c === "\u0F0D" || c === "\u0F0E" || c === "。") out.push("/");
+    i += c.length;
+  }
+  return out.join(" ").replace(/ \//g, "/");
 }
 const native = (roman) => (SCRIPT ? toNative(roman, SCRIPT) : roman);
 function tgt(roman, cls = "tgt") {
+  if (NATIVE && roman) {
+    const r = !IN_EXERCISE || NATIVE.where.includes("exercises") ? romanise(roman) : "";
+    return h("span", { class: cls }, h("span", { class: "nat" }, roman), r ? h("span", { class: "rom" }, r) : null);
+  }
   if (!SCRIPT || !roman) return roman;
   return h("span", { class: cls }, h("span", { class: "nat" }, toNative(roman, SCRIPT)), h("span", { class: "rom" }, roman));
 }
@@ -189,21 +222,49 @@ function gradeJs(item, response, rules) {
     const ok = [...item.accepted_answers, item.answer].some((a) => normalise(a, rules) === r);
     return { correct: ok, answer: item.answer, words: [], extra: [] };
   }
-  const given = normalise(response, rules).split(" ").filter(Boolean);
+  // Same rules as bahussuta-core: a slot's form may span several tokens (Tibetan
+  // syllables), matched as a contiguous run; word_order "fixed" checks the order.
+  const toks = (f) => normalise(f, rules).split(" ").filter(Boolean);
+  const given = toks(response);
+  const used = given.map(() => false);
+  const find = (want) => {
+    for (let p = 0; want.length && p + want.length <= given.length; p++) if (want.every((w, k) => !used[p + k] && given[p + k] === w)) return p;
+    return -1;
+  };
   const taken = item.slots.map((s) => {
-    const ok = [...s.accepted_forms, s.form].map((f) => normalise(f, rules));
-    const p = given.findIndex((g) => ok.includes(g));
-    return p >= 0 ? given.splice(p, 1)[0] : null;
+    const ok = [...(s.accepted_forms || []), s.form].map(toks).sort((a, b) => b.length - a.length);
+    for (const want of ok) {
+      const p = find(want);
+      if (p >= 0) { for (let k = p; k < p + want.length; k++) used[k] = true; return [p, want.length]; }
+    }
+    return null;
   });
+  const run = (p, n) => given.slice(p, p + n).join(" ");
+  const answer = toks(item.answer);
+  const placed = [];
   const words = item.slots.map((s, i) => {
     const grammar = Object.values(s.features || {}).join(" ");
-    if (taken[i]) return { expected: s.form, given: taken[i], ok: true, note: null, grammar };
-    const stem = [...normalise(s.form, rules)].slice(0, 3).join("");
-    const p = given.findIndex((g) => g.startsWith(stem));
-    if (p >= 0) return { expected: s.form, given: given.splice(p, 1)[0], ok: false, note: "right word, wrong form", grammar };
+    const form = toks(s.form);
+    if (taken[i]) {
+      const at = answer.findIndex((_, a) => form.every((f, k) => answer[a + k] === f));
+      placed.push([at < 0 ? i : at, taken[i][0]]);
+      return { expected: s.form, given: run(...taken[i]), ok: true, note: null, grammar };
+    }
+    const stem = form.length > 1 ? null : [...(form[0] || "")].slice(0, 3).join("");
+    const p = given.findIndex((g, k) => !used[k] && (stem === null ? g === form[0] : g.startsWith(stem)));
+    if (p >= 0) {
+      let n = 0;
+      while (n < Math.max(1, form.length) && p + n < given.length && !used[p + n]) { used[p + n] = true; n++; }
+      return { expected: s.form, given: run(p, n), ok: false, note: "right word, wrong form", grammar };
+    }
     return { expected: s.form, given: null, ok: false, note: "missing", grammar };
   });
-  return { correct: words.every((w) => w.ok) && given.length === 0, answer: item.answer, words, extra: given };
+  if (rules && rules.word_order === "fixed" && words.every((w) => w.ok)) {
+    const order = [...placed].sort((a, b) => a[0] - b[0]);
+    if (order.some((x, k) => k && order[k - 1][1] > x[1])) words.forEach((w) => { w.ok = false; w.note = "word order"; });
+  }
+  const extra = given.filter((_, k) => !used[k]);
+  return { correct: words.every((w) => w.ok) && extra.length === 0, answer: item.answer, words, extra };
 }
 
 // ------------------------------------------------------------------ helpers
@@ -350,7 +411,7 @@ function inline(text) {
   while ((m = re.exec(text))) {
     if (m.index > last) out.push(text.slice(last, m.index));
     // {word}: target-language text, shown in the script when the language teaches in it.
-    out.push(m[1] != null ? h("b", {}, m[1]) : m[2] != null ? h("i", {}, m[2]) : (SCRIPT ? tgt(m[3], "tgt inline") : h("i", {}, m[3])));
+    out.push(m[1] != null ? h("b", {}, m[1]) : m[2] != null ? h("i", {}, m[2]) : (SCRIPT || NATIVE ? tgt(m[3], "tgt inline") : h("i", {}, m[3])));
     last = re.lastIndex;
   }
   if (last < text.length) out.push(text.slice(last));
@@ -375,6 +436,8 @@ const LABELS = {
   ind: "Indicative", subj: "Subjunctive", opt: "Optative", imp: "Imperative", inf: "Infinitive",
   pr: "Present", nt: "Neuter", abs: "Absolutive", ger: "Gerund", prp: "Present participle",
   pp: "Past participle", ptp: "Future passive participle", cond: "Conditional", imperf: "Imperfect", reflx: "Reflexive",
+  // Classical Tibetan case particles and verb stems.
+  agn: "Agentive", ter: "Terminative", all: "La-case", ela: "Elative", com: "Comitative", past: "Past", vnoun: "Verbal noun",
 };
 const label = (v) => LABELS[v] || v;
 
@@ -696,12 +759,13 @@ function readExtracts(ctx, phase, unit, title) {
 // flashcards, then a matching round. Each step can be skipped; back steps to the previous one.
 function teach(ctx, lesson, onDone) {
   at("lesson notes", { lesson: lesson.number, item_id: undefined, context: { topic: lesson.topic || "" } });
+  IN_EXERCISE = false;
   const intro = lesson.intro || {};
   const script = lesson.kind === "script";
   const reading = lesson.kind === "reading";
   const cards = script
     ? (intro.letters || []).map((x) => ({ front: x.glyph, back: x.meaning || x.roman, note: x.meaning ? `${x.roman} · ${x.sound}` : x.sound }))
-    : (intro.words || []).map((w) => ({ front: native(stripNumber(w.headword)), back: w.gloss || "", note: [SCRIPT ? stripNumber(w.headword) : "", w.pos, w.count ? `${Math.round(w.count)}× in the text` : "", w.reading && !reading ? "for reading" : ""].filter(Boolean).join(" · ") }));
+    : (intro.words || []).map((w) => ({ front: native(stripNumber(w.headword)), back: w.gloss || "", note: [SCRIPT ? stripNumber(w.headword) : typeof w.reading === "string" ? w.reading : NATIVE ? romanise(w.headword) : "", w.pos, w.count ? `${Math.round(w.count)}× in the text` : "", w.reading === true && !reading ? "for reading" : ""].filter(Boolean).join(" · ") }));
   const steps = ["notes", cards.length ? "cards" : null, cards.length >= 3 ? "match" : null].filter(Boolean);
   let step = 0;
   onBack(() => { if (step > 0) { step--; draw(); return true; } return false; });
@@ -882,6 +946,7 @@ const SCRIPT_ASK = {
 const GRAMMAR_ASK = { "grammar:produce": "Write this form", "grammar:parse": "Identify this form" };
 
 function exercise(st) {
+  IN_EXERCISE = true;
   const item = st.queue[st.i];
   at("exercise", {
     lesson: item.lesson, item_id: item.id,
@@ -929,7 +994,8 @@ function exercise(st) {
   function drawTyped() {
     answerBox.replaceChildren(h("div", { class: "typed" }, typed, h("span", { class: "caret" })),
       mode === "script" && typed.trim() ? h("div", { class: "roman" }, toRoman(typed, kbd.to_roman))
-        : SCRIPT && typed.trim() ? h("div", { class: "roman" }, native(typed)) : "");
+        : SCRIPT && typed.trim() ? h("div", { class: "roman" }, native(typed))
+        : NATIVE && typed.trim() ? h("div", { class: "roman" }, romanise(typed)) : "");
     refresh();
   }
   function key(s) { if (checked) return; typed += s; drawTyped(); }
