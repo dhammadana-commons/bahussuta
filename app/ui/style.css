@@ -190,12 +190,50 @@ input.native {
 .node.open { animation: pulse 2s ease-in-out infinite; }
 @keyframes pulse { 50% { box-shadow: 0 5px 0 var(--tile-shadow), 0 0 0 8px color-mix(in srgb, var(--accent) 25%, transparent); } }
 .node:active { transform: translateY(2px); }
-.sheet {
-  background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius);
-  padding: 16px; margin: 16px 0; display: grid; gap: 10px;
+/* The path screen fills the viewport: header on top, the path in its own scrolling
+   window, and the selected step's summary docked at the bottom. */
+#app.fixed { height: 100vh; height: 100dvh; min-height: 0; overflow: hidden; }
+#app.fixed > * { flex: none; }
+#app.fixed > .pathwin { flex: 1 1 auto; }
+.path-title { font-size: 26px; margin-bottom: 10px; }
+#app.fixed .card.review { padding: 10px 14px; gap: 12px; }
+#app.fixed .card.review .icon { width: 40px; height: 40px; font-size: 22px; }
+.top + h1.path-title::before { margin: 2px 0 10px; }
+.pathwin {
+  min-height: 0; overflow-y: auto; overscroll-behavior: contain; margin: 12px -16px 0; padding: 4px 16px 16px;
+  border-top: 1px solid var(--line);
+  -webkit-mask: linear-gradient(transparent, #000 14px, #000 calc(100% - 18px), transparent);
+          mask: linear-gradient(transparent, #000 14px, #000 calc(100% - 18px), transparent);
 }
-.sheet .t { font: 600 22px/1.2 var(--display); }
-.sheet .s { color: var(--muted); font-size: 14px; margin: 0; }
+.pathwin > .card.coverage { margin-top: 12px; }
+.node.sel { outline: 3px solid var(--lapis); outline-offset: 5px; }
+.dock { margin: 0 -16px calc(-1 * max(16px, env(safe-area-inset-bottom))); }
+.dock .panel {
+  position: relative; display: grid; gap: 8px;
+  background: var(--surface); border-top: 1px solid var(--line); border-radius: 20px 20px 0 0;
+  padding: 18px 16px max(16px, env(safe-area-inset-bottom));
+  box-shadow: 0 -8px 24px color-mix(in srgb, var(--ink) 12%, transparent);
+  animation: dockup .18s ease-out;
+}
+.dock .panel::before { content: ""; position: absolute; top: 0; left: 16px; right: 16px; height: 3px; background: var(--accent); border-radius: 0 0 3px 3px; opacity: .8; }
+@keyframes dockup { from { transform: translateY(24px); opacity: 0; } }
+.dock .kicker { font-size: 12px; letter-spacing: .08em; text-transform: uppercase; color: var(--accent-text); font-weight: 600; }
+.dock .t { font: 600 22px/1.2 var(--display); padding-right: 36px; }
+.dock .facts { display: flex; flex-wrap: wrap; gap: 4px 14px; color: var(--muted); font-size: 14px; }
+.dock .words { margin: 0 -16px; padding: 0 16px; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+.dock .words span { flex: none; }
+.dock .words .more-n { background: none; font-style: italic; }
+.dock .status { font-size: 14px; color: var(--muted); }
+.dock .status.good { color: var(--good); }
+.dock .status .bar { height: 6px; border-radius: 3px; background: var(--line); margin-top: 6px; overflow: hidden; }
+.dock .status .bar span { display: block; height: 100%; background: var(--lapis); }
+.dock .status.good .bar span { background: var(--good); }
+.dock .actions { display: grid; gap: 4px; margin-top: 2px; }
+.dock .close {
+  position: absolute; top: 10px; right: 10px; width: 36px; height: 36px; border-radius: 50%;
+  border: 0; background: var(--bg); color: var(--muted); font-size: 22px; line-height: 1; cursor: pointer;
+}
+@media (prefers-reduced-motion: reduce) { .dock .panel { animation: none; } }
 .card.review { margin-top: 4px; }
 .card.review .icon { color: var(--accent-text); }
 .card.review.quiet .s { color: var(--muted); }
