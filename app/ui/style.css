@@ -376,3 +376,5 @@ textarea.native.free { font-size: 18px; resize: vertical; min-height: 90px; }
 .feedback ul.interlinear li { margin: 3px 0; }
 .feedback ul.interlinear .gr { color: var(--muted); font-size: 13px; }
 .feedback .actions { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; }
+.worddetail ol.senses { margin: 4px 0 2px; padding-left: 20px; font-size: 15px; }
+.worddetail ol.senses li { margin: 1px 0; }
