@@ -653,7 +653,7 @@ async function showLessons(lang, text, curId = null) {
       open
         ? h("div", { class: "actions" },
             h("button", { class: "primary", onclick: () => go(() => teach(ctx, l)) }, score != null ? "Go through it again" : "Start"),
-            score != null ? h("button", { class: "more", onclick: () => go(() => startLesson(ctx, l)) }, "Straight to practice") : null)
+            score != null && exercises ? h("button", { class: "more", onclick: () => go(() => startLesson(ctx, l)) }, "Straight to practice") : null)
         : null);
   }
 
@@ -885,7 +885,11 @@ function teachSteps(intro, reading) {
     else if (s.type === "letters" || s.type === "words") {
       const letters = s.type === "letters";
       const cards = letters
-        ? (s.letters || []).map((x) => ({ front: x.glyph, back: x.meaning || x.roman, note: x.meaning ? `${x.roman} · ${x.sound}` : x.sound }))
+        // A romanised alphabet (Pāli): the letter is its own romanisation, so the card's
+        // back is how it sounds.
+        ? (s.letters || []).map((x) => (x.glyph === x.roman && !x.meaning
+          ? { front: x.glyph, back: x.sound, note: "" }
+          : { front: x.glyph, back: x.meaning || x.roman, note: x.meaning ? `${x.roman} · ${x.sound}` : x.sound }))
         : (s.words || []).map((w) => ({ front: native(stripNumber(w.headword)), back: w.gloss || "", note: [SCRIPT ? stripNumber(w.headword) : typeof w.reading === "string" ? w.reading : NATIVE ? romanise(w.headword) : "", w.pos, w.count ? `${Math.round(w.count)}× in the text` : "", w.reading === true && !reading ? "for reading" : ""].filter(Boolean).join(" · ") }));
       if (!cards.length) continue;
       // Letters are shown as a grid on the notes before their cards.
@@ -895,7 +899,10 @@ function teachSteps(intro, reading) {
         else steps.push({ kind: "notes", explain: "", tables: [], letters: [...s.letters] });
       }
       steps.push({ kind: "cards", cards, letters });
-      if (cards.length >= 3) steps.push({ kind: "match", cards, letters });
+      // No matching round for letters written as their own romanisation (it would match
+      // "ā" to "ā").
+      const sameScript = letters && (s.letters || []).every((x) => x.glyph === x.roman && !x.meaning);
+      if (cards.length >= 3 && !sameScript) steps.push({ kind: "match", cards, letters });
     }
   }
   if (!steps.length || steps[0].kind !== "notes") steps.unshift({ kind: "notes", explain: "", tables: [], letters: [] });
@@ -912,10 +919,22 @@ function teach(ctx, lesson, onDone) {
   // The flashcard and matching screens read these for the step on screen.
   let cards = [], script = false;
   onBack(() => { if (step > 0) { step--; draw(); return true; } return false; });
-  const begin = () => swap(onDone || (() => startLesson(ctx, lesson)));
+  // A lesson without exercises (a script lesson for a romanised alphabet) is done once
+  // it has been gone through: it counts as passed and opens the next step.
+  const noExercises = !onDone && !ctx.items.some((i) => i.lesson === lesson.number);
+  const begin = () => {
+    if (noExercises) {
+      const done = bestScores();
+      done[`${ctx.cur.id}/${lesson.number}`] = 100;
+      store.set("done", done);
+      nav.stack[nav.stack.length - 1].onBack = null;
+      return back(); // the path redraws with this step passed
+    }
+    swap(onDone || (() => startLesson(ctx, lesson)));
+  };
   const nextLabel = () => {
     const n = steps[step + 1];
-    if (!n) return reading ? "Start reading" : "Start the exercises";
+    if (!n) return reading ? "Start reading" : noExercises ? "Done: next step" : "Start the exercises";
     return n.kind === "cards" ? (n.letters ? "Meet the letters" : "Meet the words") : n.kind === "match" ? "Match them" : "Continue";
   };
   function nextStep() { if (step < steps.length - 1) { step++; draw(); } else begin(); }
