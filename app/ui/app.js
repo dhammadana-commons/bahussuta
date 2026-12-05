@@ -277,6 +277,8 @@ const LABELS = {
   pres: "Present", impf: "Imperfect", fut: "Future", aor: "Aorist", perf: "Perfect", plup: "Pluperfect", futp: "Future perfect",
   act: "Active", mid: "Middle", midpass: "Middle-passive", pass: "Passive", dep: "Deponent",
   ind: "Indicative", subj: "Subjunctive", opt: "Optative", imp: "Imperative", inf: "Infinitive",
+  pr: "Present", nt: "Neuter", abs: "Absolutive", ger: "Gerund", prp: "Present participle",
+  pp: "Past participle", ptp: "Future passive participle", cond: "Conditional", imperf: "Imperfect", reflx: "Reflexive",
 };
 const label = (v) => LABELS[v] || v;
 
@@ -378,14 +380,29 @@ async function showLessons(lang, text) {
   let cur, items;
   try {
     const rows = await api(`curricula?text_id=eq.${encodeURIComponent(text.id)}&select=id,title,credit,order_source,lessons(number,topic,kind,sort,intro,intro_status)&limit=1`);
+    try {
+      const extra = await api(`curricula?id=eq.${encodeURIComponent(rows[0].id)}&select=reading_order_source`);
+      if (rows[0] && extra[0]) rows[0].reading_order_source = extra[0].reading_order_source;
+    } catch { /* column not there yet */ }
     cur = rows[0];
     if (!cur) return screen(topBar(true), h("h1", {}, text.title), h("p", { class: "lead" }, "No lessons yet."));
     // The whole curriculum at once: one request, and every lesson is then cached offline.
     items = await api(`items?curriculum_id=eq.${encodeURIComponent(cur.id)}&select=id,lesson,direction,template,prompt,answer,accepted_answers,tiles,slots,verification,status`);
   } catch (e) { return failed(e, () => showLessons(lang, text)); }
+  // Reading phase: real passages of the text, reading stages and coverage. Optional, so a
+  // Colophon without the reading tables still shows the path.
+  const reading = { extracts: [], stages: [], coverage: [] };
+  try {
+    const id = encodeURIComponent(cur.id);
+    [reading.extracts, reading.stages, reading.coverage] = await Promise.all([
+      api(`readings?curriculum_id=eq.${id}&select=id,phase,unit,position,citation,url,pieces,tokens,known,glossed,occurrences&order=phase,unit,position`),
+      api(`reading_stages?curriculum_id=eq.${id}&select=number,title,explain,follows,words,intro_status&order=number`),
+      api(`coverage?curriculum_id=eq.${id}&select=phase,unit,lemmas_known,token_share,readable_segments,segments`),
+    ]);
+  } catch { /* no reading phase for this course yet */ }
   const lessons = [...cur.lessons].sort((a, b) => (a.sort ?? a.number) - (b.sort ?? b.number));
   const order = new Map(lessons.map((l, k) => [l.number, k]));
-  const ctx = { lang, text, cur, items, lessons, order };
+  const ctx = { lang, text, cur, items, lessons, order, reading };
   useLanguage(lang);
   const best = bestScores();
   const passed = (n) => (best[`${cur.id}/${n}`] || 0) >= PASS;
@@ -412,7 +429,36 @@ async function showLessons(lang, text) {
     sheet.scrollIntoView({ behavior: "smooth", block: "nearest" });
   }
 
+  // Reading nodes: after a grammar lesson, the text's sentences that lesson made readable
+  // (open once the lesson is passed); after the last lesson, the reading stages in order.
+  const extractsFor = (phase, unit) => reading.extracts.filter((e) => e.phase === phase && e.unit === unit);
+  const readAll = (phase, unit) => { const xs = extractsFor(phase, unit); return xs.length > 0 && xs.every((e) => hasRead(cur.id, e.id)); };
+  const grammar = lessons.filter((l) => l.kind !== "script");
+  const allPassed = grammar.length > 0 && grammar.every((l) => passed(l.number));
+  const stageOpen = (k) => allPassed && (k === 0 || readAll(2, reading.stages[k - 1].number));
+  function openReadingSheet(phase, unit, open, title, sub) {
+    const xs = extractsFor(phase, unit);
+    const done = xs.filter((e) => hasRead(cur.id, e.id)).length;
+    const stage = phase === 2 ? reading.stages.find((s) => s.number === unit) : null;
+    sheet.replaceChildren(h("div", { class: "sheet" },
+      h("div", { class: "t" }, title),
+      h("div", { class: "s" }, sub),
+      open
+        ? [stage && stage.words.length ? h("div", { class: "words" }, stage.words.map((w) => h("span", {}, h("b", {}, tgt(stripNumber(w.headword))), ` ${w.gloss || ""}`))) : null,
+           h("button", { class: "primary", onclick: () => go(() => (stage ? teach(ctx, stageLesson(stage), () => readExtracts(ctx, phase, unit, title)) : readExtracts(ctx, phase, unit, title))) },
+             done ? `Read again (${done} of ${xs.length} read)` : `Read ${xs.length} passage${xs.length === 1 ? "" : "s"}`)]
+        : h("p", { class: "s" }, phase === 1 ? `Opens when you pass lesson ${unit}.` : "Opens after the last lesson and the stage before.")));
+    sheet.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  }
+  const nodes = [];
+  lessons.forEach((l, k) => {
+    nodes.push({ kind: "lesson", l, k });
+    if (l.kind !== "script" && extractsFor(1, l.number).length) nodes.push({ kind: "read", phase: 1, unit: l.number, open: passed(l.number) });
+  });
+  reading.stages.forEach((st, k) => { if (extractsFor(2, st.number).length) nodes.push({ kind: "read", phase: 2, unit: st.number, open: stageOpen(k), title: st.title }); });
+
   const src = cur.order_source;
+  const rsrc = cur.reading_order_source;
   const offsets = [0, 52, 72, 52, 0, -52, -72, -52];
   screen(
     topBar(true, offline ? "Offline copy" : text.title),
@@ -422,17 +468,31 @@ async function showLessons(lang, text) {
       h("span", { class: "icon" }, "↻"),
       h("span", {}, h("div", { class: "t" }, "Review"),
         h("div", { class: "s" }, !seen ? "Exercises you've answered come back here" : due ? `${due} exercise${due === 1 ? "" : "s"} due` : "Nothing due: practise your weakest"))),
+    coverageCard(ctx, passed),
     h("div", { class: "path" },
-      lessons.map((l, k) => {
+      nodes.map((n, i) => {
+        const shift = `transform:translateX(${offsets[i % offsets.length]}px)`;
+        if (n.kind === "read") {
+          const state = readAll(n.phase, n.unit) ? "done" : n.open ? "open" : "locked";
+          const title = n.phase === 1 ? `Reading after lesson ${n.unit}` : `Reading stage ${n.unit}`;
+          const sub = n.phase === 1 ? `Sentences from ${text.title} you can read now` : n.title;
+          return h("button", {
+            class: `node read ${state}`, style: shift, "aria-label": `${title}, ${state === "locked" ? "locked" : state === "done" ? "read" : "open"}`,
+            onclick: () => openReadingSheet(n.phase, n.unit, n.open, title, sub),
+          }, state === "locked" ? "🔒" : state === "done" ? "✓" : "❦");
+        }
+        const { l, k } = n;
         const state = passed(l.number) ? "done" : unlocked(k) ? "open" : "locked";
         const script = l.kind === "script";
         return h("button", {
-          class: `node ${state}${script ? " script" : ""}`, style: `transform:translateX(${offsets[k % offsets.length]}px)`,
+          class: `node ${state}${script ? " script" : ""}`, style: shift,
           "aria-label": `${script ? "Script lesson" : `Lesson ${l.number}`}, ${state === "locked" ? "locked" : state === "done" ? "passed" : "open"}`,
           onclick: () => openSheet(l, k),
         }, state === "locked" ? "🔒" : state === "done" ? "✓" : script ? scriptMark(l) : String(l.number));
       })),
     sheet,
+    rsrc ? h("p", { class: "credit" }, `Reading stages follow the order of ${rsrc.title}${rsrc.author ? ` by ${rsrc.author}` : ""}. ${rsrc.note || ""}`) : null,
+    reading.extracts.length ? h("p", { class: "credit" }, "Passages are from the source text as published (see the course credits); glosses are dictionary first senses, awaiting a scholar's review.") : null,
     src ? h("p", { class: "credit" },
       `Lesson order follows ${src.title}${src.author ? ` by ${src.author}` : ""}${src.edition ? ` (${src.edition})` : ""}. `,
       src.note ? `${src.note} ` : "", "Explanations, word lists and exercises are Colophon's own.") : null,
@@ -443,20 +503,108 @@ async function showLessons(lang, text) {
 // Script nodes show the first letter they teach.
 function scriptMark(l) { const x = ((l.intro || {}).letters || [])[0]; return x ? x.glyph : "A"; }
 
+// ------------------------------------------------------------------ reading
+// Passages of the real text. Each word is tappable: its dictionary form, gloss and grammar.
+// Words the learner hasn't been taught carry a dotted underline; words new in this lesson
+// are highlighted. The translation link opens SuttaCentral (or the text's own source).
+const readKey = (cur) => `read:${cur}`;
+function hasRead(cur, id) { return !!store.get(readKey(cur), {})[id]; }
+function markRead(cur, id) { const r = store.get(readKey(cur), {}); r[id] = Date.now(); store.set(readKey(cur), r); }
+
+// The learner's coverage of the text: after the last grammar lesson passed, or the last
+// reading stage fully read.
+function coverageCard(ctx, passed) {
+  const cov = ctx.reading.coverage;
+  if (!cov.length) return null;
+  const byKey = (p, u) => cov.find((c) => c.phase === p && c.unit === u);
+  let now = null, next = null;
+  for (const l of ctx.lessons.filter((x) => x.kind !== "script")) {
+    const c = byKey(1, l.number);
+    if (!c) continue;
+    if (passed(l.number)) now = c; else { next = next || c; }
+  }
+  for (const st of ctx.reading.stages) {
+    const xs = ctx.reading.extracts.filter((e) => e.phase === 2 && e.unit === st.number);
+    const c = byKey(2, st.number);
+    if (!c) continue;
+    if (xs.length && xs.every((e) => hasRead(ctx.cur.id, e.id))) now = c; else { next = next || c; }
+  }
+  const pct = (c) => `${Math.round(c.token_share * 100)}%`;
+  const n = (x) => x.toLocaleString();
+  return h("div", { class: "card coverage" },
+    h("span", { class: "icon" }, "❦"),
+    h("span", {},
+      h("div", { class: "t" }, now ? `You can read ${pct(now)} of the words in ${ctx.text.title}` : `Start reading ${ctx.text.title}`),
+      h("div", { class: "s" }, now ? `${n(now.readable_segments)} of its ${n(now.segments)} sentences, with at most a word or two glossed.` : "Each lesson opens real sentences of the text."),
+      next ? h("div", { class: "s" }, `Next step: ${pct(next)} of the words, ${n(next.readable_segments)} sentences.`) : null,
+      h("div", { class: "bar" }, h("span", { style: `width:${now ? Math.round(now.token_share * 100) : 0}%` }))));
+}
+
+function stageLesson(st) {
+  return { kind: "reading", number: st.number, topic: st.title, intro_status: st.intro_status,
+    intro: { explain: [st.explain, st.follows ? `*Stage order: ${st.follows}.*` : ""].filter(Boolean).join("\n\n"), tables: [], words: st.words } };
+}
+
+function openLink(url) {
+  const opener = window.__TAURI__ && window.__TAURI__.opener;
+  if (opener && opener.openUrl) opener.openUrl(url); else window.open(url, "_blank", "noopener");
+}
+
+function readExtracts(ctx, phase, unit, title) {
+  const xs = ctx.reading.extracts.filter((e) => e.phase === phase && e.unit === unit);
+  let k = Math.max(0, xs.findIndex((e) => !hasRead(ctx.cur.id, e.id)));
+  const detail = h("div", { class: "worddetail", "aria-live": "polite" });
+  function draw() {
+    const e = xs[k];
+    let picked = null;
+    const show = (p, b) => {
+      if (picked) picked.classList.remove("picked");
+      picked = b; b.classList.add("picked");
+      detail.replaceChildren(
+        h("div", { class: "hw" }, tgt(stripNumber(p.headword || p.form)), p.gloss ? ` "${p.gloss}"` : ""),
+        p.grammar ? h("div", { class: "gr" }, p.grammar) : null,
+        h("div", { class: "st" }, p.status === "gloss" ? "Not taught yet: glossed for you." : p.status === "name" ? "A name." : p.new ? "New in this lesson." : "You know this word."));
+    };
+    const words = e.pieces.filter((p) => p.text).map((p) => {
+      if (p.status === "none") return h("span", { class: "punct" }, p.text, " ");
+      const b = h("button", { class: `w ${p.status}${p.new ? " new" : ""}`, lang: ctx.lang.id }, tgt(p.text));
+      b.onclick = () => show(p, b);
+      return [b, " "];
+    });
+    detail.replaceChildren(h("div", { class: "st" }, "Read it through first. Tap a word for its meaning and grammar."));
+    const repeats = e.occurrences > 1 ? h("p", { class: "note" }, `This wording occurs ${e.occurrences} times in ${ctx.text.title}.`) : null;
+    const last = k === xs.length - 1;
+    screen(
+      topBar(true, title),
+      h("div", { class: "count" }, `Passage ${k + 1} of ${xs.length} · ${e.citation}`),
+      h("div", { class: "passage" }, words.flat()),
+      detail,
+      repeats,
+      h("p", { class: "note" }, `${e.known} of ${e.tokens} words taught${e.glossed ? `, ${e.glossed} glossed` : ""}.`),
+      e.url ? h("button", { class: "more", onclick: () => openLink(e.url) }, "Check with a translation ↗") : null,
+      h("div", { class: "spacer" }),
+      h("button", { class: "primary", onclick: () => { markRead(ctx.cur.id, e.id); if (last) back(); else { k++; draw(); } } }, last ? "I've read it: done" : "I've read it: next"),
+      k > 0 ? h("button", { class: "more", onclick: () => { k--; draw(); } }, "‹ Previous passage") : null);
+  }
+  if (!xs.length) return screen(topBar(true, title), h("p", { class: "lead" }, "No passages yet."));
+  draw();
+}
+
 // ------------------------------------------------------------------ teaching
 // Before the exercises: the lesson's notes and tables, then its new words (or letters) as
 // flashcards, then a matching round. Each step can be skipped; back steps to the previous one.
-function teach(ctx, lesson) {
+function teach(ctx, lesson, onDone) {
   const intro = lesson.intro || {};
   const script = lesson.kind === "script";
+  const reading = lesson.kind === "reading";
   const cards = script
     ? (intro.letters || []).map((x) => ({ front: x.glyph, back: x.roman, note: x.sound }))
-    : (intro.words || []).map((w) => ({ front: native(stripNumber(w.headword)), back: w.gloss || "", note: [SCRIPT ? stripNumber(w.headword) : "", w.pos, w.count ? `${Math.round(w.count)}× in the text` : ""].filter(Boolean).join(" · ") }));
+    : (intro.words || []).map((w) => ({ front: native(stripNumber(w.headword)), back: w.gloss || "", note: [SCRIPT ? stripNumber(w.headword) : "", w.pos, w.count ? `${Math.round(w.count)}× in the text` : "", w.reading && !reading ? "for reading" : ""].filter(Boolean).join(" · ") }));
   const steps = ["notes", cards.length ? "cards" : null, cards.length >= 3 ? "match" : null].filter(Boolean);
   let step = 0;
   onBack(() => { if (step > 0) { step--; draw(); return true; } return false; });
-  const begin = () => swap(() => startLesson(ctx, lesson));
-  const nextLabel = () => (step < steps.length - 1 ? (steps[step + 1] === "cards" ? (script ? "Meet the letters" : "Meet the words") : "Match them") : "Start the exercises");
+  const begin = () => swap(onDone || (() => startLesson(ctx, lesson)));
+  const nextLabel = () => (step < steps.length - 1 ? (steps[step + 1] === "cards" ? (script ? "Meet the letters" : "Meet the words") : "Match them") : reading ? "Start reading" : "Start the exercises");
   function nextStep() { if (step < steps.length - 1) { step++; draw(); } else begin(); }
 
   function header() {
@@ -464,7 +612,7 @@ function teach(ctx, lesson) {
       h("div", { class: "top" }, h("button", { class: "back", onclick: back }, "‹ Back"),
         h("div", { class: "steps", "aria-label": `Step ${step + 1} of ${steps.length}` }, steps.map((s, i) => h("span", { class: i <= step ? "on" : "" }))),
         h("button", { class: "skip", onclick: begin }, "Skip")),
-      h("div", { class: "kind" }, script ? "Script" : `Lesson ${lesson.number}`),
+      h("div", { class: "kind" }, script ? "Script" : reading ? `Reading stage ${lesson.number}` : `Lesson ${lesson.number}`),
     ];
   }
 
@@ -503,7 +651,7 @@ function teach(ctx, lesson) {
     prev.onclick = () => { if (k > 0) { k--; open = false; drawCard(); } };
     nxt.onclick = () => { if (k < cards.length - 1) { k++; open = false; drawCard(); } else nextStep(); };
     screen(...header(), h("h2", {}, script ? "Meet the letters" : "Meet the words"),
-      h("p", { class: "lead" }, script ? "Each letter, its romanisation and how it sounds." : "This lesson's new words, the most frequent in the text first."),
+      h("p", { class: "lead" }, script ? "Each letter, its romanisation and how it sounds." : reading ? "Words that open up the most passages of the text, the most useful first." : "This lesson's new words, the most frequent in the text first."),
       card, pos, h("div", { class: "spacer" }), prev, nxt);
     drawCard();
   }
