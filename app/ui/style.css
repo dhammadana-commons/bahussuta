@@ -20,7 +20,7 @@
   --tile-shadow: #D1CABC;
   --radius: 14px;
   --display: "EB Garamond", "Noto Serif", Georgia, serif;
-  --serif: "Noto Serif", "Noto Sans Brahmi", "Noto Sans Egyptian Hieroglyphs", "Noto Sans Cuneiform", Georgia, serif;
+  --serif: "Noto Serif", "Noto Sans Brahmi", Georgia, serif;
   --sans: Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --logo: url("brand/dhammadana-logo.svg");
 }

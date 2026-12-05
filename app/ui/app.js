@@ -470,7 +470,7 @@ async function showLanguages() {
       const t = l.texts.find((t) => fold(t.title).includes(q) || fold(t.subtitle).includes(q));
       return t ? { l, text: t } : null;
     }).filter(Boolean);
-    const soon = q ? [] : [["Ancient Egyptian", "𓂀"], ["Sumerian", "𒀭"]].filter(([n]) => !state.langs.some((l) => l.name === n));
+    const soon = q ? [] : [["Sanskrit", "स"], ["Classical Chinese", "文"], ["Classical Tibetan", "ཀ"]].filter(([n]) => !state.langs.some((l) => l.name === n));
     list.replaceChildren(
       ...hits.map(({ l, text }) => h("button", { class: "card", onclick: () => go(() => showTexts(l, text ? text.title : "")) },
         h("span", { class: "icon", "aria-hidden": "true" }, icon(l.icon, l.name[0])),
