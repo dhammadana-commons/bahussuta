@@ -60,6 +60,10 @@ jobs:
           echo "NDK_HOME=$NDK_HOME"
           npm ci
           npx tauri android init --ci
+          # init writes Tauri's default launcher icons; use ours (the Dhammadāna logo,
+          # generated with `tauri icon` into src-tauri/icons/android).
+          cp -r src-tauri/icons/android/. src-tauri/gen/android/app/src/main/res/
+          ls -l src-tauri/gen/android/app/src/main/res/mipmap-xxxhdpi
           npx tauri android build --ci --debug --apk --target aarch64
           find src-tauri/gen/android -name '*.apk' -exec ls -l {} \;
           cp "$(find src-tauri/gen/android -name '*.apk' | head -1)" "$GITHUB_WORKSPACE/bahussuta-preview.apk"
