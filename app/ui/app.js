@@ -598,7 +598,7 @@ function teach(ctx, lesson, onDone) {
   const script = lesson.kind === "script";
   const reading = lesson.kind === "reading";
   const cards = script
-    ? (intro.letters || []).map((x) => ({ front: x.glyph, back: x.roman, note: x.sound }))
+    ? (intro.letters || []).map((x) => ({ front: x.glyph, back: x.meaning || x.roman, note: x.meaning ? `${x.roman} · ${x.sound}` : x.sound }))
     : (intro.words || []).map((w) => ({ front: native(stripNumber(w.headword)), back: w.gloss || "", note: [SCRIPT ? stripNumber(w.headword) : "", w.pos, w.count ? `${Math.round(w.count)}× in the text` : "", w.reading && !reading ? "for reading" : ""].filter(Boolean).join(" · ") }));
   const steps = ["notes", cards.length ? "cards" : null, cards.length >= 3 ? "match" : null].filter(Boolean);
   let step = 0;
@@ -708,7 +708,7 @@ function table(t) {
 }
 function letterGrid(letters, lang) {
   return h("div", { class: "letters" }, letters.map((x) => h("div", { class: "letter" },
-    h("div", { class: "glyph", lang }, x.glyph), h("div", { class: "roman" }, x.roman), h("div", { class: "sound" }, x.sound))));
+    h("div", { class: "glyph", lang }, x.glyph), x.meaning ? h("div", { class: "meaning" }, x.meaning) : null, h("div", { class: "roman" }, x.roman), h("div", { class: "sound" }, x.sound))));
 }
 
 // ------------------------------------------------------------------ sessions
@@ -771,6 +771,9 @@ const SCRIPT_ASK = {
   "glyph->roman": "How is this letter romanised?",
   "roman->glyph": "Which letter is romanised like this?",
   "sound->glyph": "Which spelling makes this sound?",
+  // Scripts whose signs carry meaning (Chinese radicals and characters).
+  "glyph->meaning": "What does this sign mean?",
+  "meaning->glyph": "Which sign means this?",
 };
 
 // Pure grammar drills (engine and studio items share these template names).
@@ -824,6 +827,7 @@ function exercise(st) {
   }
   function key(s) { if (checked) return; typed += s; drawTyped(); }
   function drawKeyboard() {
+    if (kbd.picker) return drawPicker();
     const alts = kbd.long_press || {};
     pad.replaceChildren(
       ...kbd.rows.map((row) => h("div", { class: "row" }, row.split(" ").map((k) => keyButton(k, alts[k])))),
@@ -831,6 +835,26 @@ function exercise(st) {
         h("button", { class: "fn", onclick: () => { if (!checked) { typed = typed.replace(/\S*\s*$/, ""); drawTyped(); } } }, "⌫ word"),
         h("button", { class: "wide", onclick: () => key(" ") }, "space"),
         h("button", { class: "fn", onclick: () => { if (!checked) { typed = [...typed].slice(0, -1).join(""); drawTyped(); } } }, "⌫")));
+  }
+  // Picker keyboard (input.keyboard.picker), for scripts typed by sound: the learner
+  // types romanisation without tones, and taps the word or character from a candidate
+  // bar drawn from the language pack's romanise table (keys may be whole words).
+  let spelled = "";
+  function drawPicker() {
+    const fold = (r) => r.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[\s'’-]/g, "").toLowerCase().replace(/v/g, "u");
+    const table = Object.entries(rules.romanise || {});
+    const want = fold(spelled);
+    const cands = want ? table.filter(([, r]) => fold(r).startsWith(want))
+      .sort((a, b) => (fold(a[1]) === want ? 0 : 1) - (fold(b[1]) === want ? 0 : 1) || fold(a[1]).length - fold(b[1]).length).slice(0, 12) : [];
+    const pick = (w) => { if (checked) return; typed = typed ? typed + " " + w : w; spelled = ""; drawPicker(); drawTyped(); };
+    const letter = (k) => { if (checked) return; spelled += k; drawPicker(); };
+    pad.replaceChildren(
+      h("div", { class: "candidates", "aria-live": "polite" }, spelled ? h("span", { class: "spelled" }, spelled) : null,
+        cands.map(([w, r]) => h("button", { class: "cand", onclick: () => pick(w) }, h("span", { class: "nat" }, w), h("span", { class: "rom" }, r)))),
+      ...kbd.rows.map((row) => h("div", { class: "row" }, row.split(" ").map((k) => h("button", { onclick: () => letter(k) }, k)))),
+      h("div", { class: "row" },
+        h("button", { class: "fn", onclick: () => { if (checked) return; if (spelled) spelled = ""; else typed = typed.replace(/\s*\S*$/, ""); drawPicker(); drawTyped(); } }, "⌫ word"),
+        h("button", { class: "fn", onclick: () => { if (checked) return; if (spelled) spelled = spelled.slice(0, -1); else typed = typed.replace(/\s*\S$/, ""); drawPicker(); drawTyped(); } }, "⌫")));
   }
   function keyButton(k, alt) {
     // A combining sign (a vowel sign, virama) is shown on a dotted circle.
