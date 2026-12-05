@@ -221,13 +221,106 @@ function screen(...kids) { app.replaceChildren(...kids.flat().filter((k) => k !=
 function topBar(canGoBack, label) {
   return h("div", { class: "top" },
     canGoBack ? h("button", { class: "back", onclick: back }, "‹ Back") : null,
-    h("span", { class: "badge" }, label || "Preview"));
+    h("span", { class: "badge" }, label || "Preview"),
+    reportButton());
 }
 function loading() { screen(h("p", { class: "loading" }, "Loading…")); }
 function failed(e, retry) {
   screen(topBar(nav.stack.length > 1), h("h1", {}, "Can't reach Saṅgīti"), h("p", { class: "error" }, String(e.message || e)),
     h("button", { class: "primary", onclick: retry }, "Try again"));
 }
+// ------------------------------------------------------------------ problem reports
+// "Report a problem" on every screen. A report holds what the learner types plus what they
+// were looking at (language, text, lesson, exercise, their answer); no account, device id
+// or address. It is queued on the device and sent to Saṅgīti's write-only reports table
+// when online; a GitHub Action later files it as an issue (sangiti docs/reports.md).
+// `here` is what the current screen shows; each screen sets the parts it knows.
+let here = { screen: "languages" };
+function at(screen, more = {}) { here = { ...here, ...more, screen, answer: undefined }; }
+const REPORT_QUEUE = "reports:queue";
+const uuid = () => (crypto.randomUUID ? crypto.randomUUID()
+  : "10000000-1000-4000-8000-100000000000".replace(/[018]/g, (c) => (c ^ (crypto.getRandomValues(new Uint8Array(1))[0] & (15 >> (c / 4)))).toString(16)));
+let appVersion = "dev";
+(async () => { try { const a = window.__TAURI__ && window.__TAURI__.app; if (a) appVersion = await a.getVersion(); } catch { /* browser */ } })();
+const platform = () => (!window.__TAURI__ ? "web" : /Android/i.test(navigator.userAgent) ? "android" : "desktop");
+
+let flushing = false;
+async function flushReports() {
+  if (flushing || !CFG.url || !CFG.key) return;
+  flushing = true;
+  try {
+    let queue = store.get(REPORT_QUEUE, []);
+    while (queue.length) {
+      const r = await fetch(`${CFG.url}/rest/v1/reports`, {
+        method: "POST",
+        headers: { apikey: CFG.key, "Content-Type": "application/json", Prefer: "return=minimal" },
+        body: JSON.stringify(queue[0]),
+      });
+      // 409: already stored by an earlier attempt. 400: Saṅgīti refuses it (too long, or
+      // the table changed); retrying won't help, so drop it rather than block the queue.
+      if (!(r.ok || r.status === 409 || r.status === 400)) break;
+      queue = store.get(REPORT_QUEUE, []).filter((x) => x.id !== queue[0].id);
+      store.set(REPORT_QUEUE, queue);
+    }
+  } catch { /* offline: try again later */ }
+  flushing = false;
+}
+window.addEventListener("online", flushReports);
+setTimeout(flushReports, 3000);
+
+function reportButton() {
+  return h("button", { class: "report", "aria-label": "Report a problem", title: "Report a problem", onclick: openReport }, "⚑");
+}
+function openReport() {
+  const snap = { ...here, answer: typeof here.answer === "function" ? here.answer() : here.answer };
+  const onItem = snap.screen === "exercise";
+  const kinds = [
+    ["content", onItem ? "This exercise or its answer is wrong" : "Something in the lesson is wrong"],
+    ["app", "The app isn't working properly"],
+    ["other", "Something else"],
+  ];
+  let kind = snap.curriculum_id ? "content" : "app";
+  const box = h("textarea", { class: "reportbox", rows: 5, maxlength: 2000, placeholder: "What's wrong? For a wrong answer, say what you expected." });
+  const send = h("button", { class: "primary", disabled: true }, "Send report");
+  box.oninput = () => { send.disabled = !box.value.trim(); };
+  const close = () => { dlg.remove(); document.removeEventListener("keydown", esc); };
+  const esc = (e) => { if (e.key === "Escape") close(); };
+  document.addEventListener("keydown", esc);
+  const choices = h("div", { class: "kinds", role: "radiogroup", "aria-label": "What kind of problem" },
+    kinds.map(([k, text]) => h("label", {}, h("input", { type: "radio", name: "kind", value: k, checked: k === kind, onchange: () => { kind = k; } }), text)));
+  send.onclick = () => {
+    const report = {
+      id: uuid(), app: "bahussuta", app_version: appVersion, platform: platform(), kind,
+      language_id: snap.language_id, text_id: snap.text_id, curriculum_id: snap.curriculum_id,
+      lesson: snap.lesson, item_id: snap.item_id, screen: snap.screen,
+      answer: snap.answer ? String(snap.answer).slice(0, 500) : undefined,
+      message: box.value.trim().slice(0, 2000),
+      context: snap.context || {},
+    };
+    const queue = store.get(REPORT_QUEUE, []);
+    queue.push(report);
+    store.set(REPORT_QUEUE, queue.slice(-50));
+    send.disabled = true;
+    send.textContent = "Sending…";
+    flushReports().then(() => {
+      const sent = !store.get(REPORT_QUEUE, []).some((x) => x.id === report.id);
+      dialog.replaceChildren(h("div", { class: "t" }, "Thank you"),
+        h("p", {}, sent ? "Sent. The team will look at it." : "Saved on this device. It will be sent next time you're online."),
+        h("button", { class: "primary", onclick: close }, "Close"));
+    });
+  };
+  const shown = [snap.lesson != null ? `lesson ${snap.lesson}` : null, onItem ? "this exercise" : snap.screen === "reading" ? "this passage" : null, snap.answer ? "your answer" : null].filter(Boolean);
+  const dialog = h("div", { class: "dialog", role: "dialog", "aria-label": "Report a problem" },
+    h("div", { class: "t" }, "Report a problem"),
+    choices, box,
+    h("p", { class: "note" }, `Sent anonymously${shown.length ? `, with ${shown.join(", ")}` : ""}. Please don't include personal details.`),
+    send,
+    h("button", { class: "more", onclick: close }, "Cancel"));
+  const dlg = h("div", { class: "scrim", onclick: (e) => { if (e.target === dlg) close(); } }, dialog);
+  document.body.append(dlg);
+  setTimeout(() => box.focus(), 50);
+}
+
 // Icons are text (an emoji or a letter) or an SVG drawing from Saṅgīti. SVG goes through
 // an <img> so it can never run script; currentColor becomes the theme's accent.
 function icon(v, fallback) {
@@ -290,6 +383,7 @@ let langQuery = ""; // kept while the app is open, so back from a text returns t
 // The catalogue lives in Saṅgīti, so new languages and texts appear without an app update.
 // It loads a page at a time; search covers language names and their texts' titles.
 async function showLanguages() {
+  here = { screen: "languages" };
   const state = { langs: [], more: true, q: langQuery };
   async function loadMore() {
     const page = await api(`languages?select=id,name,native_name,icon,input,${STORE ? "texts!inner(id,title,subtitle,curricula!inner(id))&texts.curricula.store_ready=is.true" : "texts(id,title,subtitle)"}&order=sort,name&limit=${PAGE}&offset=${state.langs.length}`);
@@ -340,6 +434,7 @@ async function showLanguages() {
 
 // ------------------------------------------------------------------ text list
 async function showTexts(lang, query = "") {
+  here = { screen: "texts", language_id: lang.id };
   const state = { texts: [], more: true, q: query };
   async function loadMore() {
     const page = await api(`texts?language_id=eq.${encodeURIComponent(lang.id)}&select=id,title,subtitle,icon,${STORE ? "curricula!inner(id)&curricula.store_ready=is.true" : "curricula(id)"}&order=title&limit=${PAGE}&offset=${state.texts.length}`);
@@ -379,6 +474,7 @@ async function showTexts(lang, query = "") {
 
 // ------------------------------------------------------------------ learning path
 async function showLessons(lang, text) {
+  here = { screen: "path", language_id: lang.id, text_id: text.id };
   loading();
   let cur, items;
   try {
@@ -406,6 +502,7 @@ async function showLessons(lang, text) {
   const lessons = [...cur.lessons].sort((a, b) => (a.sort ?? a.number) - (b.sort ?? b.number));
   const order = new Map(lessons.map((l, k) => [l.number, k]));
   const ctx = { lang, text, cur, items, lessons, order, reading };
+  here.curriculum_id = cur.id;
   useLanguage(lang);
   const best = bestScores();
   const passed = (n) => (best[`${cur.id}/${n}`] || 0) >= PASS;
@@ -559,6 +656,7 @@ function readExtracts(ctx, phase, unit, title) {
   const detail = h("div", { class: "worddetail", "aria-live": "polite" });
   function draw() {
     const e = xs[k];
+    at("reading", { lesson: phase === 1 ? unit : undefined, item_id: undefined, context: { reading: (e && e.id) || "", phase, unit, citation: (e && e.citation) || "" } });
     let picked = null;
     const show = (p, b) => {
       if (picked) picked.classList.remove("picked");
@@ -597,6 +695,7 @@ function readExtracts(ctx, phase, unit, title) {
 // Before the exercises: the lesson's notes and tables, then its new words (or letters) as
 // flashcards, then a matching round. Each step can be skipped; back steps to the previous one.
 function teach(ctx, lesson, onDone) {
+  at("lesson notes", { lesson: lesson.number, item_id: undefined, context: { topic: lesson.topic || "" } });
   const intro = lesson.intro || {};
   const script = lesson.kind === "script";
   const reading = lesson.kind === "reading";
@@ -784,6 +883,10 @@ const GRAMMAR_ASK = { "grammar:produce": "Write this form", "grammar:parse": "Id
 
 function exercise(st) {
   const item = st.queue[st.i];
+  at("exercise", {
+    lesson: item.lesson, item_id: item.id,
+    context: { prompt: item.prompt, expected: item.answer, direction: item.direction, template: item.template || "", status: item.status || "" },
+  });
   const script = !!SCRIPT_ASK[item.direction];
   const intoTarget = item.direction.startsWith("en->");
   const target = item.direction.split("->")[1];
@@ -812,6 +915,7 @@ function exercise(st) {
   const response = () => (mode === "tiles" ? answer.map((k) => item.tiles[k]).join(" ")
     : !intoTarget ? input.value : mode === "script" ? toRoman(typed, kbd.to_roman) : typed);
   const refresh = () => { if (!checked) check.disabled = !response().trim(); };
+  here.answer = () => response();
 
   function drawTiles() {
     const face = (t) => (script || !intoTarget ? t : tgt(t));
@@ -930,7 +1034,7 @@ function exercise(st) {
   const flagged = item.verification && item.verification.status === "flag";
   const promptLang = intoTarget || item.direction === "sound->glyph" ? "en" : st.lang.id;
   screen(
-    h("div", { class: "top" }, h("button", { class: "back", onclick: back, "aria-label": "Leave" }, "✕"), progress),
+    h("div", { class: "top" }, h("button", { class: "back", onclick: back, "aria-label": "Leave" }, "✕"), progress, reportButton()),
     h("div", { class: "kind" }, script ? SCRIPT_ASK[item.direction] : GRAMMAR_ASK[item.template] || `Translate into ${langName(target, st.lang)}`),
     h("p", { class: "prompt" + (script && item.direction !== "sound->glyph" ? " glyph" : ""), lang: promptLang }, !script && !intoTarget ? tgt(item.prompt) : inline(item.prompt)),
     st.review.has(item.id) && !st.retried.has(item.id) ? h("div", { class: "draft" }, "Review") : null,
@@ -944,6 +1048,7 @@ function exercise(st) {
 }
 
 function finish(st) {
+  at("results", { item_id: undefined, context: {} });
   const pct = Math.round((st.right / Math.max(1, st.answered)) * 100);
   let unlockedNext = false;
   if (st.lesson) {

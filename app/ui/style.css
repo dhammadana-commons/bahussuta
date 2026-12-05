@@ -298,3 +298,19 @@ h2.topic { font: 600 22px/1.25 var(--display); margin: 4px 0 10px; }
 .kb .candidates .cand .nat { font-size: 1.3em; }
 .kb .candidates .cand .rom { font-size: .7em; opacity: .75; }
 .letters .letter .meaning { font-weight: 600; }
+
+/* Report a problem */
+.report {
+  border: 0; background: none; color: var(--muted); font-size: 18px; line-height: 1;
+  padding: 8px 0 8px 8px; cursor: pointer;
+}
+.badge + .report { margin-left: 0; }
+.top > .report:only-child, .top > .back + .report { margin-left: auto; }
+.progress + .report { flex: none; }
+.dialog .kinds { display: grid; gap: 8px; }
+.dialog .kinds input { accent-color: var(--lapis); }
+.dialog .kinds label { display: flex; gap: 10px; align-items: center; font-size: 15px; }
+.reportbox {
+  width: 100%; box-sizing: border-box; font: 400 16px var(--sans); padding: 10px 12px;
+  border-radius: 12px; border: 1px solid var(--line); background: var(--bg, var(--surface)); color: var(--ink); resize: vertical;
+}
