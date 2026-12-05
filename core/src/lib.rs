@@ -1,4 +1,4 @@
-//! Answer checking for Stylus. Items come from Colophon with precomputed answer sets, so
+//! Answer checking for Bahussuta. Items come from Saṅgīti with precomputed answer sets, so
 //! grading is local and deterministic: normalise, then compare. No AI, no network.
 
 use serde::{Deserialize, Serialize};

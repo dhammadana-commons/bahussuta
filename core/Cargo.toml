@@ -1,9 +1,9 @@
 [package]
-name = "stylus-core"
+name = "bahussuta-core"
 version = "0.1.0"
 edition = "2021"
 license = "AGPL-3.0-or-later"
-description = "Answer checking for Stylus: normalisation and grading against Colophon items"
+description = "Answer checking for Bahussuta: normalisation and grading against Saṅgīti items"
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }

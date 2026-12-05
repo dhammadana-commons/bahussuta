@@ -63,12 +63,12 @@ p.lead { color: var(--muted); margin: 0 0 16px; }
 button { font: inherit; color: inherit; }
 
 .top { display: flex; align-items: center; gap: 12px; min-height: 40px; }
-/* Greek-key meander under the header, in gilt. */
+/* A row of lotus petals under the header, in gilt. */
 .top + h1::before {
   content: ""; display: block; height: 10px; margin: 4px 0 14px; opacity: .55;
   background: var(--accent);
-  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='20' height='10'%3E%3Cpath d='M0 9.5h20M1 9V1h8v6H5V4h2' fill='none' stroke='black' stroke-width='1.2'/%3E%3C/svg%3E") repeat-x;
-          mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='20' height='10'%3E%3Cpath d='M0 9.5h20M1 9V1h8v6H5V4h2' fill='none' stroke='black' stroke-width='1.2'/%3E%3C/svg%3E") repeat-x;
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='20' height='10'%3E%3Cpath d='M0 9.5h20M1 9Q5 0 9 9M11 9Q15 0 19 9' fill='none' stroke='black' stroke-width='1.2'/%3E%3C/svg%3E") repeat-x;
+          mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='20' height='10'%3E%3Cpath d='M0 9.5h20M1 9Q5 0 9 9M11 9Q15 0 19 9' fill='none' stroke='black' stroke-width='1.2'/%3E%3C/svg%3E") repeat-x;
 }
 .back {
   border: 0; background: none; padding: 8px 8px 8px 0; color: var(--muted);

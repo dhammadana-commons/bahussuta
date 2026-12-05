@@ -1,5 +1,5 @@
 {
-  "name": "stylus-app",
+  "name": "bahussuta-app",
   "private": true,
   "description": "Build tooling only: the Tauri CLI (the Android Gradle build calls `npm run tauri`).",
   "scripts": {
