@@ -51,3 +51,12 @@ Every push to `main` or an `app/*` branch builds a debug-signed APK in GitHub Ac
 Every screen is a browser-history step, so Android's back button walks back through
 exercise, lesson, path, text and language, and only leaves the app from the language list.
 Within a lesson's notes it steps back a page; mid-session it asks before leaving.
+
+## Report a problem
+
+The ⚑ button on every screen sends a report: the learner picks a kind (content, app,
+other) and types what's wrong. The app adds what was on screen (language, text, lesson,
+exercise id, prompt, expected answer, the learner's answer) and nothing personal: no
+account, device id or address. Reports queue on the device (`reports:queue`) and go to
+Saṅgīti's write-only `reports` table when online; an Action in sangiti files them as
+GitHub issues (sangiti `docs/reports.md`).
