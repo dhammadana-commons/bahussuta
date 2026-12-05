@@ -3,11 +3,21 @@ name: Android preview
 # Builds a debug-signed APK of the Bahussuta app and publishes it as a GitHub release
 # ("preview-<run>"), so it can be installed straight from a phone. The app reads Saṅgīti
 # with the public, read-only key in app/ui/config.js.
+#
+# Channel: pushes build "preview" (the whole Saṅgīti library). Run the workflow by hand with
+# channel "store" to build what Play Store / App Store users will get: only courses an
+# admin marked store-ready. Store-signed release builds will reuse the same switch.
 
 on:
   push:
     branches: [main, "app/**"]
   workflow_dispatch:
+    inputs:
+      channel:
+        description: "preview (whole library) or store (store-ready courses only)"
+        type: choice
+        options: [preview, store]
+        default: preview
 
 permissions:
   contents: write
@@ -18,6 +28,14 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v5
+
+      - name: Build channel
+        env:
+          CHANNEL: ${{ inputs.channel || 'preview' }}
+        run: |
+          sed -i "s/channel: \"preview\"/channel: \"$CHANNEL\"/" app/ui/config.js
+          grep -q "channel: \"$CHANNEL\"" app/ui/config.js
+          echo "CHANNEL=$CHANNEL" >> "$GITHUB_ENV"
 
       - name: Core tests
         run: cargo test -p bahussuta-core
@@ -55,7 +73,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "preview-${{ github.run_number }}" bahussuta-preview.apk \
+          tag="preview-${{ github.run_number }}"; title="Bahussuta preview ${{ github.run_number }}"
+          if [ "$CHANNEL" = store ]; then tag="store-preview-${{ github.run_number }}"; title="$title (store channel: store-ready courses only)"; fi
+          gh release create "$tag" bahussuta-preview.apk \
             --repo "${{ github.repository }}" --prerelease \
-            --title "Bahussuta preview ${{ github.run_number }}" \
-            --notes "Debug build from ${{ github.sha }} (${{ github.ref_name }}). Install on Android (64-bit ARM): open on the phone, download, allow installs from your browser when asked."
+            --title "$title" \
+            --notes "Debug build, $CHANNEL channel, from ${{ github.sha }} (${{ github.ref_name }}). Install on Android (64-bit ARM): open on the phone, download, allow installs from your browser when asked."
