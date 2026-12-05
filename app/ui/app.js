@@ -278,7 +278,7 @@ function h(tag, attrs = {}, ...kids) {
   for (const k of kids.flat()) if (k != null) el.append(k.nodeType ? k : document.createTextNode(k));
   return el;
 }
-function screen(...kids) { app.replaceChildren(...kids.flat().filter((k) => k != null)); window.scrollTo(0, 0); }
+function screen(...kids) { app.classList.remove("fixed"); app.replaceChildren(...kids.flat().filter((k) => k != null)); window.scrollTo(0, 0); }
 function topBar(canGoBack, label) {
   return h("div", { class: "top" },
     canGoBack ? h("button", { class: "back", onclick: back }, "‹ Back") : null,
@@ -593,24 +593,59 @@ async function showLessons(lang, text, curId = null) {
   const unlocked = (k) => k === 0 || passed(lessons[k - 1].number);
   const due = dueIds(cur.id, order).filter((id) => items.some((i) => i.id === id)).length;
   const seen = Object.keys(srsLoad(cur.id)).length;
-  const sheet = h("div");
+  // The path sits in a fixed window that scrolls on its own; tapping a node docks its
+  // summary at the bottom of the screen. Nothing is docked until a node is tapped, and
+  // Android's back button closes the summary before it leaves the path.
+  const dock = h("div", { class: "dock", hidden: true });
+  let selected = null;
+  function closeDock() {
+    if (selected) selected.classList.remove("sel");
+    selected = null;
+    dock.hidden = true;
+    dock.replaceChildren();
+  }
+  function showDock(node, ...kids) {
+    if (selected === node) return closeDock();
+    if (selected) selected.classList.remove("sel");
+    selected = node;
+    node.classList.add("sel");
+    dock.replaceChildren(h("div", { class: "panel", role: "region", "aria-label": "Selected step" },
+      h("button", { class: "close", "aria-label": "Close", onclick: closeDock }, "×"), ...kids));
+    dock.hidden = false;
+    requestAnimationFrame(() => node.scrollIntoView({ behavior: "smooth", block: "center" }));
+  }
+  onBack(() => { if (!selected) return false; closeDock(); return true; });
+  const plural = (n, one, many = one + "s") => `${n} ${n === 1 ? one : many}`;
+  const MAX_CHIPS = 12;
+  const chips = (xs) => h("div", { class: "words" }, xs.slice(0, MAX_CHIPS), xs.length > MAX_CHIPS ? h("span", { class: "more-n" }, `+${xs.length - MAX_CHIPS} more`) : null);
 
-  function openSheet(l, k) {
+  function openSheet(node, l, k) {
     const intro = l.intro || {};
     const score = best[`${cur.id}/${l.number}`];
     const script = l.kind === "script";
+    const list = script ? intro.letters || [] : intro.words || [];
     const words = script
-      ? (intro.letters || []).map((x) => h("span", {}, h("b", {}, x.glyph), ` ${x.roman}`))
-      : (intro.words || []).map((w) => h("span", {}, h("b", {}, stripNumber(w.headword)), ` ${w.gloss || ""}`));
-    sheet.replaceChildren(h("div", { class: "sheet" },
-      h("div", { class: "t" }, script ? "Script" : `Lesson ${l.number}`),
-      h("div", { class: "s" }, cap(l.topic)),
-      unlocked(k)
-        ? [h("div", { class: "words" }, words),
-           h("button", { class: "primary", onclick: () => go(() => teach(ctx, l)) }, score != null ? "Go through the lesson again" : "Start"),
-           score != null ? h("button", { class: "more", onclick: () => go(() => startLesson(ctx, l)) }, `Straight to practice (best ${score}%)`) : null]
-        : h("p", { class: "s" }, `Locked. Score ${PASS}% in the step before to open it.`)));
-    sheet.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      ? list.map((x) => h("span", {}, h("b", {}, x.glyph), ` ${x.roman}`))
+      : list.map((w) => h("span", {}, h("b", {}, stripNumber(w.headword)), ` ${w.gloss || ""}`));
+    const exercises = items.filter((i) => i.lesson === l.number).length;
+    const open = unlocked(k);
+    const status = !open ? `Locked: score ${PASS}% in the step before to open it`
+      : score == null ? "Not started"
+      : score >= PASS ? `Passed, best score ${score}%` : `Best score ${score}%, ${PASS}% to pass`;
+    showDock(node,
+      h("div", { class: "kicker" }, script ? "Script" : `Lesson ${l.number}`),
+      h("div", { class: "t" }, cap(l.topic)),
+      h("div", { class: "facts" },
+        h("span", {}, plural(list.length, script ? "letter" : "new word")),
+        exercises ? h("span", {}, plural(exercises, "exercise")) : null),
+      list.length ? chips(words) : null,
+      h("div", { class: `status${score != null && score >= PASS ? " good" : ""}` }, status,
+        score != null ? h("div", { class: "bar" }, h("span", { style: `width:${Math.min(100, score)}%` })) : null),
+      open
+        ? h("div", { class: "actions" },
+            h("button", { class: "primary", onclick: () => go(() => teach(ctx, l)) }, score != null ? "Go through it again" : "Start"),
+            score != null ? h("button", { class: "more", onclick: () => go(() => startLesson(ctx, l)) }, "Straight to practice") : null)
+        : null);
   }
 
   // Reading nodes: after a grammar lesson, the text's sentences that lesson made readable
@@ -621,19 +656,27 @@ async function showLessons(lang, text, curId = null) {
   // A bridge course has no grammar lessons: its reading stages open in order from the start.
   const allPassed = grammar.every((l) => passed(l.number));
   const stageOpen = (k) => allPassed && (k === 0 || readAll(2, reading.stages[k - 1].number));
-  function openReadingSheet(phase, unit, open, title, sub) {
+  function openReadingSheet(node, phase, unit, open, title, sub) {
     const xs = extractsFor(phase, unit);
     const done = xs.filter((e) => hasRead(cur.id, e.id)).length;
     const stage = phase === 2 ? reading.stages.find((s) => s.number === unit) : null;
-    sheet.replaceChildren(h("div", { class: "sheet" },
-      h("div", { class: "t" }, title),
-      h("div", { class: "s" }, sub),
+    const words = stage ? stage.words : [];
+    showDock(node,
+      h("div", { class: "kicker" }, title),
+      h("div", { class: "t" }, sub),
+      h("div", { class: "facts" },
+        h("span", {}, plural(xs.length, "passage")),
+        words.length ? h("span", {}, plural(words.length, "new word")) : null),
+      words.length ? chips(words.map((w) => h("span", {}, h("b", {}, tgt(stripNumber(w.headword))), ` ${w.gloss || ""}`))) : null,
+      h("div", { class: `status${done === xs.length ? " good" : ""}` },
+        !open ? (phase === 1 ? `Locked: opens when you pass lesson ${unit}` : "Locked: opens after the last lesson and the stage before")
+          : done ? `${done} of ${xs.length} read` : "Not started",
+        done ? h("div", { class: "bar" }, h("span", { style: `width:${Math.round((done / xs.length) * 100)}%` })) : null),
       open
-        ? [stage && stage.words.length ? h("div", { class: "words" }, stage.words.map((w) => h("span", {}, h("b", {}, tgt(stripNumber(w.headword))), ` ${w.gloss || ""}`))) : null,
-           h("button", { class: "primary", onclick: () => go(() => (stage ? teach(ctx, stageLesson(stage), () => readExtracts(ctx, phase, unit, title)) : readExtracts(ctx, phase, unit, title))) },
-             done ? `Read again (${done} of ${xs.length} read)` : `Read ${xs.length} passage${xs.length === 1 ? "" : "s"}`)]
-        : h("p", { class: "s" }, phase === 1 ? `Opens when you pass lesson ${unit}.` : "Opens after the last lesson and the stage before.")));
-    sheet.scrollIntoView({ behavior: "smooth", block: "nearest" });
+        ? h("div", { class: "actions" },
+            h("button", { class: "primary", onclick: () => go(() => (stage ? teach(ctx, stageLesson(stage), () => readExtracts(ctx, phase, unit, title)) : readExtracts(ctx, phase, unit, title))) },
+              done ? "Read again" : "Start reading"))
+        : null);
   }
   const nodes = [];
   lessons.forEach((l, k) => {
@@ -645,45 +688,63 @@ async function showLessons(lang, text, curId = null) {
   const src = cur.order_source;
   const rsrc = cur.reading_order_source;
   const offsets = [0, 52, 72, 52, 0, -52, -72, -52];
-  screen(
-    topBar(true, offline ? "Offline copy" : text.title),
-    h("h1", {}, cur.title),
-    h("p", { class: "lead" }, cur.credit || ""),
-    h("button", { class: "card review" + (due ? "" : " quiet"), disabled: !seen, onclick: () => go(() => startReview(ctx)) },
-      h("span", { class: "icon" }, "↻"),
-      h("span", {}, h("div", { class: "t" }, "Review"),
-        h("div", { class: "s" }, !seen ? "Exercises you've answered come back here" : due ? `${due} exercise${due === 1 ? "" : "s"} due` : "Nothing due: practise your weakest"))),
+  // Where the learner is: the first open lesson not yet passed; once every lesson is
+  // passed, the first open reading not yet read; failing both, the end of the path.
+  let here_ = -1;
+  const buttons = nodes.map((n, i) => {
+    const shift = `transform:translateX(${offsets[i % offsets.length]}px)`;
+    if (n.kind === "read") {
+      const state = readAll(n.phase, n.unit) ? "done" : n.open ? "open" : "locked";
+      const title = n.phase === 1 ? `Reading after lesson ${n.unit}` : `Reading stage ${n.unit}`;
+      const sub = n.phase === 1 ? `Sentences from ${text.title} you can read now` : n.title;
+      const b = h("button", {
+        class: `node read ${state}`, style: shift, "aria-label": `${title}, ${state === "locked" ? "locked" : state === "done" ? "read" : "open"}`,
+        onclick: () => openReadingSheet(b, n.phase, n.unit, n.open, title, sub),
+      }, state === "locked" ? "🔒" : state === "done" ? "✓" : "❦");
+      n.state = state;
+      return b;
+    }
+    const { l, k } = n;
+    const state = passed(l.number) ? "done" : unlocked(k) ? "open" : "locked";
+    const script = l.kind === "script";
+    const b = h("button", {
+      class: `node ${state}${script ? " script" : ""}`, style: shift,
+      "aria-label": `${script ? "Script lesson" : `Lesson ${l.number}`}, ${state === "locked" ? "locked" : state === "done" ? "passed" : "open"}`,
+      onclick: () => openSheet(b, l, k),
+    }, state === "locked" ? "🔒" : state === "done" ? "✓" : script ? scriptMark(l) : String(l.number));
+    n.state = state;
+    return b;
+  });
+  here_ = nodes.findIndex((n) => n.kind === "lesson" && n.state === "open");
+  if (here_ < 0) here_ = nodes.findIndex((n) => n.state === "open");
+  if (here_ < 0) here_ = nodes.length - 1;
+  const win = h("div", { class: "pathwin" },
     coverageCard(ctx, passed),
-    h("div", { class: "path" },
-      nodes.map((n, i) => {
-        const shift = `transform:translateX(${offsets[i % offsets.length]}px)`;
-        if (n.kind === "read") {
-          const state = readAll(n.phase, n.unit) ? "done" : n.open ? "open" : "locked";
-          const title = n.phase === 1 ? `Reading after lesson ${n.unit}` : `Reading stage ${n.unit}`;
-          const sub = n.phase === 1 ? `Sentences from ${text.title} you can read now` : n.title;
-          return h("button", {
-            class: `node read ${state}`, style: shift, "aria-label": `${title}, ${state === "locked" ? "locked" : state === "done" ? "read" : "open"}`,
-            onclick: () => openReadingSheet(n.phase, n.unit, n.open, title, sub),
-          }, state === "locked" ? "🔒" : state === "done" ? "✓" : "❦");
-        }
-        const { l, k } = n;
-        const state = passed(l.number) ? "done" : unlocked(k) ? "open" : "locked";
-        const script = l.kind === "script";
-        return h("button", {
-          class: `node ${state}${script ? " script" : ""}`, style: shift,
-          "aria-label": `${script ? "Script lesson" : `Lesson ${l.number}`}, ${state === "locked" ? "locked" : state === "done" ? "passed" : "open"}`,
-          onclick: () => openSheet(l, k),
-        }, state === "locked" ? "🔒" : state === "done" ? "✓" : script ? scriptMark(l) : String(l.number));
-      })),
-    sheet,
+    h("div", { class: "path" }, buttons),
+    cur.credit ? h("p", { class: "credit" }, cur.credit) : null,
     rsrc ? h("p", { class: "credit" }, `Reading stages follow the order of ${rsrc.title}${rsrc.author ? ` by ${rsrc.author}` : ""}. ${rsrc.note || ""}`) : null,
     reading.extracts.length ? h("p", { class: "credit" }, "Passages are from the source text as published (see the course credits); glosses are dictionary first senses, awaiting a scholar's review.") : null,
     src ? h("p", { class: "credit" },
       `Lesson order follows ${src.title}${src.author ? ` by ${src.author}` : ""}${src.edition ? ` (${src.edition})` : ""}. `,
       src.note ? `${src.note} ` : "", "Explanations, word lists and exercises are Saṅgīti's own.") : null,
   );
-  const current = lessons.findIndex((l, k) => unlocked(k) && !passed(l.number));
-  if (current >= 0) openSheet(lessons[current], current);
+  screen(
+    topBar(true, offline ? "Offline copy" : text.title),
+    h("h1", { class: "path-title" }, cur.title),
+    h("button", { class: "card review" + (due ? "" : " quiet"), disabled: !seen, onclick: () => go(() => startReview(ctx)) },
+      h("span", { class: "icon" }, "↻"),
+      h("span", {}, h("div", { class: "t" }, "Review"),
+        h("div", { class: "s" }, !seen ? "Exercises you've answered come back here" : due ? `${due} exercise${due === 1 ? "" : "s"} due` : "Nothing due: practise your weakest"))),
+    win,
+    dock,
+  );
+  app.classList.add("fixed");
+  // Centre the current step in the window, without animating on open.
+  const target = buttons[here_];
+  if (target) requestAnimationFrame(() => {
+    const w = win.getBoundingClientRect(), t = target.getBoundingClientRect();
+    win.scrollTop += t.top - w.top - (win.clientHeight - t.height) / 2;
+  });
 }
 // Script nodes show the first letter they teach.
 function scriptMark(l) { const x = ((l.intro || {}).letters || [])[0]; return x ? x.glyph : "A"; }
