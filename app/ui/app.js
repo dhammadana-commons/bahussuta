@@ -4,6 +4,9 @@
 "use strict";
 
 const CFG = window.STYLUS_CONFIG || {};
+// Store builds ask Saṅgīti only for courses marked store-ready (curricula.store_ready), so
+// unfinished courses are never downloaded; preview builds show the whole library.
+const STORE = CFG.channel === "store";
 const app = document.getElementById("app");
 const SESSION_LENGTH = 12;
 const PAGE = 30;
@@ -289,7 +292,7 @@ let langQuery = ""; // kept while the app is open, so back from a text returns t
 async function showLanguages() {
   const state = { langs: [], more: true, q: langQuery };
   async function loadMore() {
-    const page = await api(`languages?select=id,name,native_name,icon,input,texts(id,title,subtitle)&order=sort,name&limit=${PAGE}&offset=${state.langs.length}`);
+    const page = await api(`languages?select=id,name,native_name,icon,input,${STORE ? "texts!inner(id,title,subtitle,curricula!inner(id))&texts.curricula.store_ready=is.true" : "texts(id,title,subtitle)"}&order=sort,name&limit=${PAGE}&offset=${state.langs.length}`);
     state.langs.push(...page);
     state.more = page.length === PAGE;
   }
@@ -339,7 +342,7 @@ async function showLanguages() {
 async function showTexts(lang, query = "") {
   const state = { texts: [], more: true, q: query };
   async function loadMore() {
-    const page = await api(`texts?language_id=eq.${encodeURIComponent(lang.id)}&select=id,title,subtitle,icon,curricula(id)&order=title&limit=${PAGE}&offset=${state.texts.length}`);
+    const page = await api(`texts?language_id=eq.${encodeURIComponent(lang.id)}&select=id,title,subtitle,icon,${STORE ? "curricula!inner(id)&curricula.store_ready=is.true" : "curricula(id)"}&order=title&limit=${PAGE}&offset=${state.texts.length}`);
     state.texts.push(...page);
     state.more = page.length === PAGE;
   }
@@ -379,7 +382,7 @@ async function showLessons(lang, text) {
   loading();
   let cur, items;
   try {
-    const rows = await api(`curricula?text_id=eq.${encodeURIComponent(text.id)}&select=id,title,credit,order_source,lessons(number,topic,kind,sort,intro,intro_status)&limit=1`);
+    const rows = await api(`curricula?text_id=eq.${encodeURIComponent(text.id)}${STORE ? "&store_ready=is.true" : ""}&select=id,title,credit,order_source,lessons(number,topic,kind,sort,intro,intro_status)&limit=1`);
     try {
       const extra = await api(`curricula?id=eq.${encodeURIComponent(rows[0].id)}&select=reading_order_source`);
       if (rows[0] && extra[0]) rows[0].reading_order_source = extra[0].reading_order_source;

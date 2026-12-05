@@ -4,4 +4,8 @@
 window.STYLUS_CONFIG = {
   url: "https://iaxohimkaenwydlzivij.supabase.co",
   key: "sb_publishable_OLm-jNnsziRG_l4hmkwV1w_0ZBc2Bqx",
+  // "preview": the whole library, work in progress included (GitHub preview APKs).
+  // "store": only courses an admin marked store-ready in Saṅgīti (Play Store, App Store).
+  // Set at build time by the workflow's channel input; preview when built by hand.
+  channel: "preview",
 };
