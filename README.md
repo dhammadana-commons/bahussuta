@@ -1,3 +1,5 @@
+<p align="center"><img src="app/ui/brand/dhammadana-logo.svg" width="180" alt="Dhammadāna logo: the Dhamma wheel over an open book in an open hand"></p>
+
 # Bahussuta
 
 *Bahussuta* (Pāli: "one who has heard much", learned in the Dhamma) is a free app for learning to read the Buddhist scriptures in their own languages. It is part of **Dhammadāna**, the gift of the Dhamma: every lesson is free, with no ads, paywalls or premium tiers.
@@ -21,6 +23,10 @@ Rust. Code is hosted on GitHub.
 ## Preview builds
 
 Every push to `main` or an `app/*` branch builds a debug-signed APK in GitHub Actions and publishes it as a pre-release named `preview-<run>`. Open the release on an Android phone and install the APK. The app reads Saṅgīti with the publishable key in `app/ui/config.js`. That key is public by design (it ships in every APK) and row-level security lets it read content only; secret keys never go in this repo.
+
+## Brand
+
+Colours, logo and icons come from the Dhammadāna brand kit in Saṅgīti ([docs/brand.md](https://github.com/dhammadana-commons/sangiti/blob/main/docs/brand.md)). `app/ui/style.css` copies its theme values; the app icons in `app/src-tauri/icons/` and `app/app-icon.*` are its exports (regenerate with `npx tauri icon app-icon.png`, then copy the kit's `icons/android/` PNGs over Tauri's so the adaptive icon keeps the logo inside the safe zone).
 
 ## Rules
 
