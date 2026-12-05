@@ -120,7 +120,7 @@ button { font: inherit; color: inherit; }
 .typed { font: 400 22px/1.4 var(--serif); min-height: 31px; word-break: break-word; }
 .typed .caret { display: inline-block; width: 2px; height: 1.1em; background: var(--accent); vertical-align: -3px; animation: blink 1s steps(1) infinite; }
 @keyframes blink { 50% { opacity: 0; } }
-input.native {
+input.native, textarea.native {
   width: 100%; font: 400 20px var(--serif); padding: 12px; border-radius: 10px;
   border: 1px solid var(--line); background: var(--surface); color: var(--ink);
 }
@@ -365,3 +365,14 @@ h2.topic { font: 600 22px/1.25 var(--display); margin: 4px 0 10px; }
 .splash { flex: 1; display: grid; place-content: center; justify-items: center; gap: 18px; color: var(--muted); }
 .splash .brand-logo { width: 180px; margin: 0; }
 .splash p { margin: 0; font: 600 26px/1 var(--display); color: var(--ink); letter-spacing: .02em; }
+
+/* exercises on real passages (phase-two units) */
+.prompt.passage-q { font-size: 21px; line-height: 1.5; }
+.prompt.passage-q .mark { color: var(--lapis); border-bottom: 2px solid var(--accent); font-weight: 600; }
+.hint { color: var(--muted); font-size: 15px; margin: 0 0 4px; }
+textarea.native.free { font-size: 18px; resize: vertical; min-height: 90px; }
+.feedback:not(.good):not(.bad) { background: var(--surface); border: 1px solid var(--line); }
+.feedback ul.interlinear { list-style: none; padding-left: 0; font-size: 16px; }
+.feedback ul.interlinear li { margin: 3px 0; }
+.feedback ul.interlinear .gr { color: var(--muted); font-size: 13px; }
+.feedback .actions { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; }

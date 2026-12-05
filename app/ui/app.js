@@ -10,6 +10,8 @@ const STORE = CFG.channel === "store";
 const app = document.getElementById("app");
 const SESSION_LENGTH = 12;
 const PAGE = 30;
+// Phase-two unit n keeps its passage exercises in lesson UNIT + n (Saṅgīti's UNIT_LESSON_BASE).
+const UNIT = 1000;
 
 // ------------------------------------------------------------------ data
 const store = {
@@ -583,8 +585,11 @@ async function showLessons(lang, text, curId = null) {
       api(`coverage?curriculum_id=eq.${id}&select=phase,unit,lemmas_known,token_share,readable_segments,segments`),
     ]);
   } catch { /* no reading phase for this course yet */ }
-  const lessons = [...cur.lessons].sort((a, b) => (a.sort ?? a.number) - (b.sort ?? b.number));
-  const order = new Map(lessons.map((l, k) => [l.number, k]));
+  // Lessons of kind "reading" hold a phase-two unit's passage exercises (number UNIT +
+  // unit); they sit on the path as the unit's reading node, not as lessons of their own.
+  const every = [...cur.lessons].sort((a, b) => (a.sort ?? a.number) - (b.sort ?? b.number));
+  const lessons = every.filter((l) => l.kind !== "reading");
+  const order = new Map(every.map((l, k) => [l.number, k]));
   const ctx = { lang, text, cur, items, lessons, order, reading };
   here.curriculum_id = cur.id;
   useLanguage(lang);
@@ -655,27 +660,40 @@ async function showLessons(lang, text, curId = null) {
   const grammar = lessons.filter((l) => l.kind !== "script");
   // A bridge course has no grammar lessons: its reading stages open in order from the start.
   const allPassed = grammar.every((l) => passed(l.number));
-  const stageOpen = (k) => allPassed && (k === 0 || readAll(2, reading.stages[k - 1].number));
+  // A unit with exercises is done when they are passed; one without, when its passages are read.
+  const unitItems = (n) => items.filter((i) => i.lesson === UNIT + n).length;
+  const stageDone = (n) => (unitItems(n) ? passed(UNIT + n) : readAll(2, n));
+  const stageOpen = (k) => allPassed && (k === 0 || stageDone(reading.stages[k - 1].number));
+  ctx.stageDone = stageDone;
   function openReadingSheet(node, phase, unit, open, title, sub) {
     const xs = extractsFor(phase, unit);
     const done = xs.filter((e) => hasRead(cur.id, e.id)).length;
     const stage = phase === 2 ? reading.stages.find((s) => s.number === unit) : null;
     const words = stage ? stage.words : [];
+    const nEx = stage ? unitItems(unit) : 0;
+    const score = stage ? best[`${cur.id}/${UNIT + unit}`] : null;
+    const unitLesson = stage ? { kind: "reading", number: UNIT + unit, topic: stage.title } : null;
+    const practise = () => startLesson(ctx, unitLesson);
+    const status = !open ? (phase === 1 ? `Locked: opens when you pass lesson ${unit}` : "Locked: opens after the last lesson and the unit before")
+      : nEx && score != null ? (score >= PASS ? `Passed, best score ${score}%` : `Best score ${score}%, ${PASS}% to pass`)
+      : done ? `${done} of ${xs.length} read` : "Not started";
+    const pct = nEx && score != null ? Math.min(100, score) : Math.round((done / Math.max(1, xs.length)) * 100);
     showDock(node,
       h("div", { class: "kicker" }, title),
       h("div", { class: "t" }, sub),
       h("div", { class: "facts" },
         h("span", {}, plural(xs.length, "passage")),
-        words.length ? h("span", {}, plural(words.length, "new word")) : null),
+        words.length ? h("span", {}, plural(words.length, "new word")) : null,
+        nEx ? h("span", {}, plural(nEx, "exercise")) : null),
       words.length ? chips(words.map((w) => h("span", {}, h("b", {}, tgt(stripNumber(w.headword))), ` ${w.gloss || ""}`))) : null,
-      h("div", { class: `status${done === xs.length ? " good" : ""}` },
-        !open ? (phase === 1 ? `Locked: opens when you pass lesson ${unit}` : "Locked: opens after the last lesson and the stage before")
-          : done ? `${done} of ${xs.length} read` : "Not started",
-        done ? h("div", { class: "bar" }, h("span", { style: `width:${Math.round((done / xs.length) * 100)}%` })) : null),
+      h("div", { class: `status${(stage ? stageDone(unit) : done === xs.length) ? " good" : ""}` }, status,
+        pct ? h("div", { class: "bar" }, h("span", { style: `width:${pct}%` })) : null),
       open
         ? h("div", { class: "actions" },
-            h("button", { class: "primary", onclick: () => go(() => (stage ? teach(ctx, stageLesson(stage), () => readExtracts(ctx, phase, unit, title)) : readExtracts(ctx, phase, unit, title))) },
-              done ? "Read again" : "Start reading"))
+            // A unit: its notes and new words, then its passages, then exercises on them.
+            h("button", { class: "primary", onclick: () => go(() => (stage ? teach(ctx, stageLesson(stage), () => readExtracts(ctx, phase, unit, title, nEx ? practise : null)) : readExtracts(ctx, phase, unit, title))) },
+              stage ? (done || score != null ? "Go through it again" : "Start") : done ? "Read again" : "Start reading"),
+            nEx && done ? h("button", { class: "more", onclick: () => go(practise) }, "Straight to practice") : null)
         : null);
   }
   const nodes = [];
@@ -694,8 +712,8 @@ async function showLessons(lang, text, curId = null) {
   const buttons = nodes.map((n, i) => {
     const shift = `transform:translateX(${offsets[i % offsets.length]}px)`;
     if (n.kind === "read") {
-      const state = readAll(n.phase, n.unit) ? "done" : n.open ? "open" : "locked";
-      const title = n.phase === 1 ? `Reading after lesson ${n.unit}` : `Reading stage ${n.unit}`;
+      const state = (n.phase === 2 ? stageDone(n.unit) : readAll(n.phase, n.unit)) ? "done" : n.open ? "open" : "locked";
+      const title = n.phase === 1 ? `Reading after lesson ${n.unit}` : `Reading unit ${n.unit}`;
       const sub = n.phase === 1 ? `Sentences from ${text.title} you can read now` : n.title;
       const b = h("button", {
         class: `node read ${state}`, style: shift, "aria-label": `${title}, ${state === "locked" ? "locked" : state === "done" ? "read" : "open"}`,
@@ -771,10 +789,9 @@ function coverageCard(ctx, passed) {
     if (passed(l.number)) now = c; else { next = next || c; }
   }
   for (const st of ctx.reading.stages) {
-    const xs = ctx.reading.extracts.filter((e) => e.phase === 2 && e.unit === st.number);
     const c = byKey(2, st.number);
     if (!c) continue;
-    if (xs.length && xs.every((e) => hasRead(ctx.cur.id, e.id))) now = c; else { next = next || c; }
+    if (ctx.stageDone(st.number)) now = c; else { next = next || c; }
   }
   const pct = (c) => `${Math.round(c.token_share * 100)}%`;
   const n = (x) => x.toLocaleString();
@@ -797,7 +814,8 @@ function openLink(url) {
   if (opener && opener.openUrl) opener.openUrl(url); else window.open(url, "_blank", "noopener");
 }
 
-function readExtracts(ctx, phase, unit, title) {
+// `after`: what follows the last passage (a unit's exercises); without it, back to the path.
+function readExtracts(ctx, phase, unit, title, after = null) {
   const xs = ctx.reading.extracts.filter((e) => e.phase === phase && e.unit === unit);
   let k = Math.max(0, xs.findIndex((e) => !hasRead(ctx.cur.id, e.id)));
   const detail = h("div", { class: "worddetail", "aria-live": "polite" });
@@ -831,7 +849,7 @@ function readExtracts(ctx, phase, unit, title) {
       h("p", { class: "note" }, `${e.known} of ${e.tokens} words taught${e.glossed ? `, ${e.glossed} glossed` : ""}.`),
       e.url ? h("button", { class: "more", onclick: () => openLink(e.url) }, "Check with a translation ↗") : null,
       h("div", { class: "spacer" }),
-      h("button", { class: "primary", onclick: () => { markRead(ctx.cur.id, e.id); if (last) back(); else { k++; draw(); } } }, last ? "I've read it: done" : "I've read it: next"),
+      h("button", { class: "primary", onclick: () => { markRead(ctx.cur.id, e.id); if (last) { if (after) swap(after); else back(); } else { k++; draw(); } } }, last ? (after ? "I've read it: exercises" : "I've read it: done") : "I've read it: next"),
       k > 0 ? h("button", { class: "more", onclick: () => { k--; draw(); } }, "‹ Previous passage") : null);
   }
   if (!xs.length) return screen(topBar(true, title), h("p", { class: "lead" }, "No passages yet."));
@@ -1029,6 +1047,30 @@ const SCRIPT_ASK = {
 // Pure grammar drills (engine and studio items share these template names).
 const GRAMMAR_ASK = { "grammar:produce": "Write this form", "grammar:parse": "Identify this form" };
 
+// Exercises on a real passage of the text (phase-two units). `w` is the word asked about.
+const PASSAGE_ASK = {
+  parse: (w) => `What form is ${w} here?`,
+  gloss: (w) => `What does ${w} mean here?`,
+  lemma: (w) => `What is the dictionary form of ${w}?`,
+  cloze: () => "Which form fills the gap?",
+  decode: () => "Decode it: the meanings in the passage's word order",
+  translate: () => "Translate the passage, then compare",
+};
+const CHOICE = new Set(["parse", "gloss", "lemma", "cloze"]);
+// A passage with **the word asked about** or a gap (＿＿＿), in the target script.
+function passageText(text) {
+  const out = [];
+  const re = /\*\*([^*]+)\*\*/g;
+  let last = 0, m;
+  while ((m = re.exec(text))) {
+    if (m.index > last) out.push(native(text.slice(last, m.index)));
+    out.push(h("b", { class: "mark" }, native(m[1])));
+    last = re.lastIndex;
+  }
+  if (last < text.length) out.push(native(text.slice(last)));
+  return out;
+}
+
 function exercise(st) {
   IN_EXERCISE = true;
   const item = st.queue[st.i];
@@ -1037,6 +1079,8 @@ function exercise(st) {
     context: { prompt: item.prompt, expected: item.answer, direction: item.direction, template: item.template || "", status: item.status || "" },
   });
   const script = !!SCRIPT_ASK[item.direction];
+  const pk = (item.template || "").startsWith("passage:") ? item.template.slice(8) : null;
+  const choice = CHOICE.has(pk);
   const intoTarget = item.direction.startsWith("en->");
   const target = item.direction.split("->")[1];
   const rules = st.lang.input || {};
@@ -1046,7 +1090,7 @@ function exercise(st) {
   // the romanised keyboard themselves.
   const teachScript = !!(rules.display_script && nativeKbd && intoTarget);
   const wanted = teachScript && st.mode === "keyboard" && !store.get("roman", false) ? "script" : st.mode;
-  const mode = script ? "tiles" : wanted === "script" && !(nativeKbd && intoTarget) ? "keyboard" : wanted;
+  const mode = script || (pk && pk !== "translate") ? "tiles" : pk ? "free" : wanted === "script" && !(nativeKbd && intoTarget) ? "keyboard" : wanted;
   const kbd = mode === "script" ? nativeKbd : rules.keyboard;
   let answer = []; // tile indices, in tiles mode
   let typed = "";
@@ -1055,7 +1099,9 @@ function exercise(st) {
   const progress = h("div", { class: "progress" }, h("div", { style: `width:${(st.i / st.queue.length) * 100}%` }));
   const answerBox = h("div", { class: "answer" });
   const bank = h("div", { class: script ? "bank glyphs" : "bank" });
-  const input = h("input", { class: "native", placeholder: "Type in English", autocomplete: "off", autocapitalize: "off", spellcheck: "false" });
+  const input = pk === "translate"
+    ? h("textarea", { class: "native free", rows: 3, placeholder: "Your translation, in English", autocomplete: "off", spellcheck: "false" })
+    : h("input", { class: "native", placeholder: "Type in English", autocomplete: "off", autocapitalize: "off", spellcheck: "false" });
   const pad = h("div", { class: "kb" });
   const area = h("div");
   const fb = h("div");
@@ -1067,11 +1113,12 @@ function exercise(st) {
   here.answer = () => response();
 
   function drawTiles() {
-    const face = (t) => (script || !intoTarget ? t : tgt(t));
+    const face = (t) => (pk === "cloze" || pk === "lemma" ? tgt(t) : script || !intoTarget ? t : tgt(t));
+    const single = script || choice;
     answerBox.replaceChildren(...answer.map((k, n) => h("button", { class: "tile", onclick: () => { if (checked) return; answer.splice(n, 1); drawTiles(); } }, face(item.tiles[k]))));
     bank.replaceChildren(...item.tiles.map((t, k) => h("button", {
       class: "tile" + (answer.includes(k) ? " used" : ""),
-      onclick: () => { if (checked || answer.includes(k)) return; if (script) answer = []; answer.push(k); drawTiles(); },
+      onclick: () => { if (checked || answer.includes(k)) return; if (single) answer = []; answer.push(k); drawTiles(); },
     }, face(t))));
     refresh();
   }
@@ -1134,7 +1181,8 @@ function exercise(st) {
     document.body.append(pop);
   }
   function drawArea() {
-    if (script) { area.replaceChildren(answerBox, bank); drawTiles(); return; }
+    if (pk === "translate") { area.replaceChildren(input); input.oninput = refresh; refresh(); return; }
+    if (script || pk) { area.replaceChildren(answerBox, bank); drawTiles(); return; }
     const canType = intoTarget ? !!rules.keyboard : true;
     const choices = teachScript ? ["tiles", "script", "keyboard"] : ["tiles", "keyboard", ...(intoTarget && nativeKbd ? ["script"] : [])];
     const modes = h("div", { class: "mode", role: "group", "aria-label": "Answer with" },
@@ -1152,8 +1200,34 @@ function exercise(st) {
     }
   }
 
+  // A free translation has no reference to grade against (none is used): the learner
+  // compares it with the word-by-word decoding and grades themselves.
+  function selfGrade() {
+    checked = true;
+    input.readOnly = true;
+    const mark = (ok) => {
+      const first = !st.retried.has(item.id);
+      if (first) { st.answered++; if (ok) st.right++; }
+      srsRecord(st.cur.id, item, item.lesson, ok);
+      if (!ok && first) { st.retried.add(item.id); st.queue.push(item); }
+      next();
+    };
+    fb.replaceChildren(h("div", { class: "feedback" },
+      h("div", { class: "h" }, "Word by word"),
+      // One line per word: "form = gloss (every grammar the form can have)".
+      h("ul", { class: "interlinear" }, item.answer.split("\n").map((line) => {
+        const m = line.match(/^(.*?) = (.*?)(?: \((.*)\))?$/);
+        return m ? h("li", {}, h("b", {}, tgt(m[1])), ` ${m[2]}`, m[3] ? h("span", { class: "gr" }, ` ${m[3]}`) : null) : h("li", {}, line);
+      })),
+      h("div", { class: "n" }, "Did your translation get every word's meaning and role?"),
+      h("div", { class: "actions" },
+        h("button", { class: "primary", onclick: () => mark(true) }, "Yes, I had it"),
+        h("button", { class: "more", onclick: () => mark(false) }, "Not quite: show it again later"))));
+    check.hidden = true;
+  }
   check.onclick = async () => {
     if (checked) return next();
+    if (pk === "translate") return selfGrade();
     checked = true;
     const g = await grade(item, response(), rules);
     const first = !st.retried.has(item.id);
@@ -1188,11 +1262,16 @@ function exercise(st) {
   };
 
   const flagged = item.verification && item.verification.status === "flag";
+  const word = pk && item.slots && item.slots.length === 1 ? item.slots[0] : null;
+  const ask = pk ? PASSAGE_ASK[pk](word ? `“${native(word.form)}”` : "") : null;
+  if (pk === "translate") check.textContent = "Compare";
   const promptLang = intoTarget || item.direction === "sound->glyph" ? "en" : st.lang.id;
   screen(
     h("div", { class: "top" }, h("button", { class: "back", onclick: back, "aria-label": "Leave" }, "✕"), progress, reportButton()),
-    h("div", { class: "kind" }, script ? SCRIPT_ASK[item.direction] : GRAMMAR_ASK[item.template] || `Translate into ${langName(target, st.lang)}`),
+    h("div", { class: "kind" }, pk ? ask : script ? SCRIPT_ASK[item.direction] : GRAMMAR_ASK[item.template] || `Translate into ${langName(target, st.lang)}`),
+    pk ? h("p", { class: "prompt passage-q", lang: st.lang.id }, passageText(item.prompt)) :
     h("p", { class: "prompt" + (script && item.direction !== "sound->glyph" ? " glyph" : ""), lang: promptLang }, !script && !intoTarget ? tgt(item.prompt) : inline(item.prompt)),
+    pk === "cloze" && word ? h("p", { class: "hint" }, h("i", {}, tgt(stripNumber(word.headword))), ` “${word.english}”`) : null,
     st.review.has(item.id) && !st.retried.has(item.id) ? h("div", { class: "draft" }, "Review") : null,
     script ? null : h("div", { class: "draft" }, flagged ? "Draft exercise, flagged for a scholar's check" : "Draft exercise, not yet reviewed"),
     area,
@@ -1216,7 +1295,7 @@ function finish(st) {
   }
   // The result replaces the session, so back goes straight to the path.
   swap(() => screen(
-    topBar(false, st.lesson ? (st.lesson.kind === "script" ? "Script" : `Lesson ${st.lesson.number}`) : "Review"),
+    topBar(false, st.lesson ? (st.lesson.kind === "script" ? "Script" : st.lesson.kind === "reading" ? `Reading unit ${st.lesson.number - UNIT}` : `Lesson ${st.lesson.number}`) : "Review"),
     h("p", { class: "big" }, `${st.right} / ${st.answered}`),
     h("p", { class: "lead" }, unlockedNext ? "Passed: the next lesson is open." : pct >= PASS ? "Well done." : `Keep going: ${PASS}% opens the next lesson, and missed exercises come back in reviews.`),
     h("div", { class: "spacer" }),
